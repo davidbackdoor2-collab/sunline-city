@@ -90,6 +90,27 @@ kbd{display:inline-block;min-width:24px;padding:1px 7px;border-radius:5px;backgr
 #obj{background:rgba(20,12,18,.72);border-radius:6px;padding:7px 14px;font-weight:700;font-size:16px;text-shadow:none;max-width:640px;text-align:center}
 #obj::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--sun);margin-right:8px;vertical-align:1px}
 #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .6s}
+#intro{position:fixed;inset:0;pointer-events:none;z-index:6;overflow:hidden}
+#ifade{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .28s}
+#ifade.on{opacity:1}
+#intro .bar{position:absolute;left:0;right:0;height:11vh;background:#050307;transition:transform 1s cubic-bezier(.2,.7,.2,1)}
+#intro .bar.top{top:0;transform:translateY(-101%)}
+#intro .bar.bot{bottom:0;transform:translateY(101%)}
+#intro.bars .bar{transform:none}
+.icard{position:absolute;opacity:0;transform:translateY(16px);transition:opacity .8s ease,transform 1s cubic-bezier(.2,.7,.2,1)}
+.icard.on{opacity:1;transform:none}
+#ic1{left:16px;right:16px;top:27%;text-align:center}
+#ic1 h1{margin:0;font:400 clamp(46px,10.5vw,124px)/.95 Bungee,sans-serif;color:var(--sun);-webkit-text-stroke:3px var(--ink);text-shadow:0 7px 0 var(--ink)}
+#ic1 h1 span{color:var(--paper)}
+#ic1 p{margin:16px 0 0;font:800 clamp(15px,2.3vw,23px)/1.2 "Barlow Semi Condensed",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#fff;text-shadow:var(--sh)}
+.icard.low{left:max(5vw,16px);bottom:calc(11vh + 24px);max-width:min(560px,calc(100vw - 32px))}
+.icard.low h2{margin:0;font:400 clamp(28px,5vw,52px)/1 Bungee,sans-serif;color:var(--coral);-webkit-text-stroke:2px var(--ink);text-shadow:0 4px 0 var(--ink)}
+#ic3 h2{color:var(--sun)}
+.icard.low p{margin:10px 0 0;font:700 clamp(15px,2vw,20px)/1.35 Barlow,sans-serif;color:#fff;text-shadow:var(--sh)}
+#b-skip{position:absolute;right:max(4vw,16px);bottom:calc(11vh + 18px);pointer-events:auto;font:800 16px "Barlow Semi Condensed",sans-serif;color:#fff;background:rgba(18,11,16,.6);border:2px solid rgba(255,247,236,.55);border-radius:999px;padding:9px 18px;cursor:pointer;opacity:0;transition:opacity .6s .4s}
+#b-skip:hover,#b-skip:focus-visible{border-color:var(--sun);outline:none}
+#intro.bars #b-skip{opacity:1}
+@media (max-width:640px){.icard.low{bottom:calc(11vh + 70px)}}
 /* title */
 #title{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:24px max(4vw,16px,env(safe-area-inset-left,0px)) calc(28px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(18,12,20,0) 45%,rgba(18,12,20,.55))}
 .sign{background:var(--coral);color:var(--ink);border-radius:10px;padding:26px 28px 24px;max-width:520px;box-shadow:0 8px 0 var(--ink),0 24px 60px rgba(0,0,0,.45);border:3px solid var(--ink);position:relative}
@@ -165,6 +186,8 @@ body.touch #prompt{bottom:auto;top:58%}
 .seg{display:inline-flex;border:2.5px solid var(--ink);border-radius:9px;overflow:hidden;flex-wrap:wrap}
 .seg button{border:0;background:transparent;color:var(--ink);font:700 15px Barlow,sans-serif;padding:8px 14px;min-height:40px;min-width:64px;border-right:2px solid var(--ink)}
 .seg button:last-child{border-right:0}
+.sname{font:700 15px Barlow,sans-serif;color:var(--ink);background:#fff;border:2.5px solid var(--ink);border-radius:9px;padding:8px 12px;min-height:40px;width:min(220px,100%);-webkit-user-select:text;user-select:text}
+.sname:focus{outline:3px solid var(--sun);outline-offset:1px}
 .seg button[aria-checked="true"]{background:var(--ink);color:var(--paper)}
 .seg button:focus-visible{outline:3px solid var(--sun);outline-offset:-3px}
 #heroperk{width:100%;font-size:14px;font-weight:600;opacity:.85}
@@ -322,6 +345,14 @@ body.touch #prompt{bottom:auto;top:58%}
 </div>
 
 <div id="fade"></div>
+<div id="intro" hidden>
+  <div id="ifade"></div>
+  <div class="bar top"></div><div class="bar bot"></div>
+  <div class="icard" id="ic1"><h1>Sunline <span>City</span></h1><p>One island. Seven days.</p></div>
+  <div class="icard low" id="ic2"><h2>Rosa's Diner</h2><p>The bank takes it in seven days unless someone finds $25,000.</p></div>
+  <div class="icard low" id="ic3"><h2 id="ic3n">Ray</h2><p>$200, a bus ticket stub, and a whole island of unlocked cars.</p></div>
+  <button id="b-skip" type="button">Skip intro ›</button>
+</div>
 
 <div id="title">
   <div class="sign">
@@ -6343,7 +6374,7 @@ const hud = (() => {
     }
     // objective
     let obj = MS.active ? (MS.sub || MS.objective) : (taxi.on ? taxi.text() : vigil.on ? vigil.text() : null);
-    if (!MS.active && !taxi.on && !vigil.on && STORY[stats.story] && GAME.time > 2) { const m = STORY[stats.story]; obj = 'Meet ' + contactOf(m.who).place; }
+    if (!MS.active && !taxi.on && !vigil.on && STORY[stats.story] && GAME.time > 2) { const m = STORY[stats.story], f = player.vehicle || player; if (d2(f.x, f.z, m.at[0], m.at[1]) < 30 * 30) obj = `${contactOf(m.who).name} has a job: ${m.title}. Step into the ring to start it.`; }
     if (vigil.on && vigil.target && !MS.active) obj += ` · ${Math.max(0, Math.ceil(vigil.timer))}s`;
     if (MS.extra && MS.active) obj = (obj || '') + ' · ' + MS.extra;
     show('obj', !!obj); if (obj) set('obj', obj);
@@ -6429,7 +6460,7 @@ function drawMinimap(dt) {
   g.drawImage(mapCanvas, -(f.x - MAPX0) * MSC, -(f.z - MAPZ0) * MSC);
   g.restore();
   // route
-  const tg = currentTargets(), main = tg.find(t => t.kind === 'obj') || tg.find(t => t.kind === 'way') || tg.find(t => t.kind === 'contact');
+  const tg = currentTargets(), main = tg.find(t => t.kind === 'obj') || tg.find(t => t.kind === 'way');
   routeCache.t -= dt;
   if (main && routeCache.t <= 0) { routeCache.t = 0.5; routeCache.path = Math.hypot(main.x - f.x, main.z - f.z) > 40 ? gridPath(f.x, f.z, player.vehicle ? player.vehicle.h : player.h, main.x, main.z) : []; routeCache.main = main; }
   if (main && routeCache.path) {
@@ -6452,6 +6483,7 @@ function drawMinimap(dt) {
   // targets (clamped to the rim)
   for (const t of tg) {
     let [x, y] = mm(t.x, t.z); const dx = x - R, dy = y - R, d = Math.hypot(dx, dy), lim = R - 16;
+    if (t.kind === 'contact' && d > lim) continue;
     if (d > lim) { x = R + dx / d * lim; y = R + dy / d * lim; }
     drawBlip(g, x, y, t.kind === 'contact' ? 12 : 10, t.kind === 'obj' ? '#ffd23f' : t.kind === 'way' ? '#c77dff' : '#ff5b3a', t.letter);
   }
@@ -6688,17 +6720,24 @@ function startGame(cont) {
   placePickups(); placeWeaponCrates(); placeShopMarkers();
   if (s) { respawnAt(LOC.diner[0], LOC.diner[1], Math.PI); }
   else {
-    respawnAt(CITY + 44, PIERZ + 26, -Math.PI / 2);
+    respawnAt(INTRO_SPOT[0], INTRO_SPOT[1], -Math.PI / 2);
     spawnVehicle('compact', CITY + 30, PIERZ + 20, Math.PI, 0xff8c69).hold = true;
   }
-  $('title').hidden = true; $('settings').hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH_UI;
-  GAME.state = 'play'; GAME.time = 0;
+  $('title').hidden = true; $('settings').hidden = true;
+  GAME.time = 0;
   hud.money(); hud.weapon(); hud.vehicle(null);
-  if (!s) say([['', "Rosa's Diner goes to auction in a week. The bank wants $25,000.", 4.5], ['', 'Marisol Vega owed your grandmother a favour. Her freight yard is down at the docks.', 5]]);
-  else notify(`Welcome back. ${STORY[stats.story] ? 'Your next job is on the map.' : 'The diner is yours. Enjoy the island.'}`);
+  saveGame();
+  if (!s) { startIntro(); return; }
+  enterPlay(false);
+}
+// the hand-off into play, straight away on Continue or after the intro on New game
+function enterPlay(fresh) {
+  $('hud').hidden = false; $('touch').hidden = !TOUCH_UI;
+  GAME.state = 'play';
+  if (fresh) say([['', "Rosa's Diner goes to auction in a week. The bank wants $25,000.", 4.5], ['', 'Jobs are the letters on your map. Walk into one to start it, or just explore.', 5]]);
+  else notify(`Welcome back. ${STORY[stats.story] ? 'Jobs are the letters on the map. Walk into one to start it, or just explore.' : 'The diner is yours. Enjoy the island.'}`);
   if (TOUCH_UI) notify('Left pad moves or steers. Drag the right side of the screen to look.');
   else { tryLock(); GAME.after(1.5, () => { if (!mouse.locked) notify('Drag with the mouse to look around. Click to lock the pointer.'); }); }
-  saveGame();
 }
 function togglePause() {
   if (GAME.state === 'play') {
@@ -6744,7 +6783,7 @@ function updateVehicles(dt) {
     const v = vehicles[i];
     if (v.driver === 'ai' || v.driver === 'cop') {
       if (v.ai) { if (v.ai.mode === 'traffic') trafficAI(v, dt); else if (v.ai.mode === 'chase') copDrive(v, dt); else if (v.ai.mode === 'ski') skiAI(v, dt); }
-    } else if (v.driver !== 'player') { v.thr = 0; v.brk = 0; v.steerIn = 0; v.hb = false; if (Math.abs(v.vf) < 0.4) v.hold = true; }
+    } else if (v.driver !== 'player' && v.driver !== 'script') { v.thr = 0; v.brk = 0; v.steerIn = 0; v.hb = false; if (Math.abs(v.vf) < 0.4) v.hold = true; }
     stepVehicle(v, dt);
   }
   collideVehicles();
@@ -6797,7 +6836,7 @@ function stepGame(dt) {
   updateAudio(dt);
   hud.update(dt);
   drawMinimap(dt);
-  if (player.y < -20) respawnAt(CITY + 44, PIERZ + 26, -Math.PI / 2);
+  if (player.y < -20) respawnAt(INTRO_SPOT[0], INTRO_SPOT[1], -Math.PI / 2);
 }
 let titleT = 0;
 function stepTitle(dt) {
@@ -6825,6 +6864,7 @@ function frame(now) {
   try {
     readPad();
     if (GAME.state === 'title') { if (pressed.has('padA') && $('settings').hidden) startGame(!!loadSave()); pressed.clear(); stepTitle(dt); }
+    else if (GAME.state === 'intro') { stepIntro(dt); pressed.clear(); }
     else {
       if (GAME.state === 'shop') { if (pressed.has('pause') || pressed.has('enter')) closeShop(); }
       else if (pressed.has('pause') || pressed.has('map')) { closeWheel(false); togglePause(); }
@@ -6851,6 +6891,7 @@ function boot(hotData) {
   $('b-cont').onclick = () => startGame(true);
   $('b-resume').onclick = () => togglePause();
   $('b-quit').onclick = () => toTitle();
+  $('b-skip').onclick = () => finishIntro();
   initWheelTouch(); initChat();
   startOnline();
   // warm the title scene
@@ -6863,10 +6904,11 @@ fontsReady.catch(() => { }).then(() => {
 });
 // ---------- settings ----------
 const SETTINGS_KEY = 'sunline-settings-v1';
-const settings = { hero: 'ray', touch: 'auto', size: 'normal', sens: 1, invert: false, sound: true, graphics: 'auto', weather: 'dynamic', online: true, pvp: false };
+const settings = { hero: 'ray', touch: 'auto', size: 'normal', sens: 1, invert: false, sound: true, graphics: 'auto', weather: 'dynamic', online: true, pvp: false, name: '' };
 function loadSettings() {
   try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { }
   try { if (localStorage.getItem('sunline-mute') === '1' && !localStorage.getItem(SETTINGS_KEY)) settings.sound = false; } catch (e) { }
+  if (!settings.name) { settings.name = pick(['Gull', 'Pelican', 'Marlin', 'Palm', 'Tide', 'Coral', 'Heron', 'Sandpiper', 'Manatee', 'Osprey', 'Dolphin', 'Stingray']) + ' ' + (10 + Math.floor(Math.random() * 90)); saveSettings(); }
 }
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { } }
 const SROWS = [
@@ -6877,13 +6919,15 @@ const SROWS = [
   { k: 'invert', label: 'Invert look', opts: [[false, 'Off'], [true, 'On']] },
   { k: 'sound', label: 'Sound', opts: [[true, 'On'], [false, 'Off']] },
   { k: 'weather', label: 'Weather', opts: [['dynamic', 'Changes'], ['clear', 'Sunny'], ['cloudy', 'Cloudy'], ['rain', 'Rain'], ['storm', 'Storms']], note: () => 'Changes: sun, cloud, rain and thunderstorms roll through on their own. Wet roads are slippery.' },
-  { k: 'online', label: 'Online play', opts: [[true, 'On'], [false, 'Off']], note: () => ghosts.on ? `Connected. ${ghosts.count ? ghosts.count + ' other player' + (ghosts.count === 1 ? '' : 's') + ' here now.' : 'Nobody else is here right now.'} Press B to chat.` : 'Everyone who has the game open shares the island. Works when the game is opened on claude.ai.' },
+  { k: 'online', label: 'Online play', opts: [[true, 'On'], [false, 'Off']], note: () => ghosts.on && !(ghosts.relay && ghosts.room && !ghosts.room.connected()) ? `Connected. ${ghosts.count ? ghosts.count + ' other player' + (ghosts.count === 1 ? '' : 's') + ' here now.' : 'Nobody else is here right now.'} Press B to chat.` : ghosts.on ? 'Connecting to the online relay…' : window.claude ? 'Everyone who has the game open shares the island.' : 'Everyone playing on this website shares the island, through free public relay servers. Other players see your name, where you are and what you say in chat.' },
+  { k: 'name', label: 'Your name online', input: true, show: () => !window.claude, note: () => 'What other players see above your head. Up to 20 letters.' },
   { k: 'pvp', label: 'Player vs player', opts: [[false, 'Off'], [true, 'On']], note: () => 'When you and another player both turn this on, you can shoot each other and run each other over.' },
   { k: 'graphics', label: 'Graphics', opts: [['auto', 'Auto'], ['ultra', 'Ultra'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], note: () => (settings.graphics === 'auto' ? `Auto picks the best level this device runs smoothly. Now: ${GFX.level[0].toUpperCase() + GFX.level.slice(1)}. ` : '') + 'Ultra adds full-resolution glow, sun rays, sharper shadows and a longer view.' }
 ];
 function renderSettings() {
   const box = $('srows'); if (!box) return;
-  box.innerHTML = SROWS.map((r, ri) => `<div class="srow"><div class="sl"><b>${r.label}</b>${r.note ? `<small>${r.note()}</small>` : ''}</div><div class="seg" role="radiogroup" aria-label="${r.label}">${r.opts.map(([v, t], oi) => `<button type="button" role="radio" aria-checked="${settings[r.k] === v}" data-r="${ri}" data-o="${oi}">${t}</button>`).join('')}</div></div>`).join('');
+  box.innerHTML = SROWS.map((r, ri) => r.show && !r.show() ? '' : r.input ? `<div class="srow"><div class="sl"><b>${r.label}</b><small>${r.note()}</small></div><input id="s-name" class="sname" maxlength="20" autocomplete="nickname" spellcheck="false" aria-label="${r.label}"></div>` : `<div class="srow"><div class="sl"><b>${r.label}</b>${r.note ? `<small>${r.note()}</small>` : ''}</div><div class="seg" role="radiogroup" aria-label="${r.label}">${r.opts.map(([v, t], oi) => `<button type="button" role="radio" aria-checked="${settings[r.k] === v}" data-r="${ri}" data-o="${oi}">${t}</button>`).join('')}</div></div>`).join('');
+  const sn = $('s-name'); if (sn && document.activeElement !== sn) sn.value = settings.name || '';
   const pad = $('padline'); if (pad) pad.textContent = PAD.on ? 'Controller connected.' : 'Controllers work too: sticks to move and look, RT fire or gas, LT aim or brake, A jump, Y vehicle, RB weapon.';
 }
 function renderHeroPicker() {
@@ -6922,6 +6966,10 @@ function initSettings() {
     if (r.k === 'hero' && (player.vehicle || MS.active) && GAME.state !== 'title') { notify('Switch characters on foot, outside a job.'); return; }
     settings[r.k] = v; saveSettings(); applySettings();
   });
+  $('srows').addEventListener('input', e => { if (e.target.id === 's-name') { settings.name = cleanName(e.target.value); saveSettings(); } });
+  $('srows').addEventListener('change', e => { if (e.target.id === 's-name') { if (!settings.name) settings.name = 'Player ' + (10 + Math.floor(Math.random() * 90)); e.target.value = settings.name; saveSettings(); } });
+  $('srows').addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); } });
+  $('srows').addEventListener('keyup', e => { if (e.target.tagName === 'INPUT') e.stopPropagation(); });
   $('heropick').addEventListener('click', e => {
     const b = e.target.closest('button[data-h]'); if (!b) return;
     settings.hero = b.dataset.h; saveSettings(); applySettings();
@@ -6933,12 +6981,166 @@ function initSettings() {
   addEventListener('gamepadconnected', () => { notify('Controller connected.'); renderSettings(); });
   applySettings();
 }
+// ---------- the opening: in from the sea, past Rosa's Diner, and off the bus ----------
+// Plays on New game only. Skip with the button, Esc or Enter.
+const INTRO = { on: false, t: 0, bus: null, bz: 0, left: false, cards: {}, look: new THREE.Vector3(), cine: { p: new THREE.Vector3(), q: new THREE.Quaternion() } };
+const INTRO_BUS = { x: CITY + LANE, stopZ: PIERZ + 26 };
+const INTRO_DOOR = [INTRO_BUS.x + 1.85, INTRO_BUS.stopZ - 3.6];
+const INTRO_SPOT = [CITY + HR + 1.4, INTRO_BUS.stopZ - 4.4];
+const INTRO_END = 19.2, INTRO_STOPPED = 14.9, INTRO_LEAVE = 16.7, INTRO_BLEND = 17.5;
+const INTRO_CARDS = [['ic1', 0.7, 4.9], ['ic2', 6.3, 10.0], ['ic3', 11.3, 15.4]];
+const _iv = new THREE.Vector3();
+const iease = u => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+
+function startIntro() {
+  INTRO.on = true; INTRO.t = 0; INTRO.bus = null; INTRO.left = false; INTRO.cards = {}; INTRO.shot3 = false; pressed.clear();
+  world.hour = 17.1; setWeather('clear', true);
+  GAME.state = 'intro';
+  $('hud').hidden = true; $('touch').hidden = true;
+  const el = $('intro'); el.hidden = false; el.classList.remove('bars');
+  for (const [id] of INTRO_CARDS) $(id).classList.remove('on');
+  $('ifade').classList.remove('on');
+  $('ic3n').textContent = (HEROES[settings.hero] || HEROES.ray).name;
+  requestAnimationFrame(() => el.classList.add('bars'));
+  // hide the hero until the bus doors open
+  player.m.g.visible = false; player.vx = player.vz = 0;
+  INTRO.look.set(CITY * 0.62, 20, PIERZ + 40);
+}
+
+function introBus() {
+  // keep the bus lane clear, then send the Metro Liner down the beach road
+  for (let i = vehicles.length - 1; i >= 0; i--) {
+    const v = vehicles[i];
+    if (v.persist || v.driver === 'player' || v.hold) continue;
+    if (Math.abs(v.x - CITY) < 14 && v.z > INTRO_BUS.stopZ - 70 && v.z < INTRO_BUS.stopZ + 160) removeVehicle(v);
+  }
+  INTRO.bz = INTRO_BUS.stopZ + 98;
+  const b = spawnVehicle('bus', INTRO_BUS.x, INTRO.bz, Math.PI, 0xff5b3a);
+  b.driver = 'script'; b.hold = false; b.vf = 13;
+  INTRO.bus = b;
+}
+
+function driveIntroBus(dt) {
+  const b = INTRO.bus;
+  if (!b || INTRO.left || !vehicles.includes(b)) return;
+  const d = INTRO.bz - INTRO_BUS.stopZ;
+  const v = d > 0.05 ? Math.min(13, Math.sqrt(2 * 2.9 * d)) : 0;
+  INTRO.bz = Math.max(INTRO_BUS.stopZ, INTRO.bz - v * dt);
+  b.x = INTRO_BUS.x; b.z = INTRO.bz; b.h = Math.PI; b.av = 0;
+  b.vf = v; b.vx = 0; b.vz = -v; b.steerIn = 0; b.thr = 0; b.brk = v < 0.5 ? 1 : 0;
+}
+
+function releaseIntroBus() {
+  const b = INTRO.bus; INTRO.left = true;
+  if (!b || !vehicles.includes(b) || b.driver !== 'script') return;
+  b.driver = 'ai'; b.hold = false;
+  b.ai = Object.assign(newTrafficAI(N, Math.min(NZ, Math.ceil(b.z / P)), Math.PI), { cruise: 11 });
+}
+
+function introWalk(dt) {
+  if (!player.m.g.visible) {
+    player.x = INTRO_DOOR[0]; player.z = INTRO_DOOR[1]; player.y = floorAt(player.x, player.z, 2);
+    player.h = Math.PI / 2; player.phase = 0; player.m.g.visible = true;
+  }
+  const dx = INTRO_SPOT[0] - player.x, dz = INTRO_SPOT[1] - player.z, d = Math.hypot(dx, dz);
+  if (d > 0.08) {
+    const sp = Math.min(1.75, d * 3);
+    player.vx = dx / d * sp; player.vz = dz / d * sp;
+    player.x += player.vx * dt; player.z += player.vz * dt;
+    player.h += angDiff(player.h, Math.atan2(dx, dz)) * Math.min(1, dt * 8);
+  } else {
+    player.vx = player.vz = 0;
+    player.h += angDiff(player.h, -Math.PI / 2) * Math.min(1, dt * 3.5); // turn to face the street as the bus pulls away
+  }
+  player.y = floorAt(player.x, player.z, player.y + 1); player.state = 'walk';
+  animChar(player, dt);
+}
+
+function introShot(T) {
+  let a, b, la, lb, u;
+  if (T < 5.6) { // over the water toward the skyline
+    u = T / 5.6;
+    a = [SHORE + 430, 7, PIERZ + 140]; b = [SHORE + 150, 34, PIERZ + 30];
+    la = [CITY * 0.62, 20, PIERZ + 40]; lb = [CITY * 0.5, 38, PIERZ - 40];
+  } else if (T < 10.6) { // Rosa's Diner from the street
+    u = (T - 5.6) / 5;
+    a = [700, 3.4, 494]; b = [748, 5.2, 491];
+    la = [718, 4.2, 516]; lb = [730, 4.4, 516];
+  } else { // the bus stop on the beach road
+    u = (T - 10.6) / 6.9;
+    const e = iease(u), first = !INTRO.shot3; INTRO.shot3 = true;
+    camera.position.set(lerp(CITY + HR + 3.5, CITY + HR + 5.8, e), lerp(1.7, 2.6, e), lerp(INTRO_BUS.stopZ - 18, INTRO_BUS.stopZ - 12.5, e));
+    const b2 = INTRO.bus;
+    if (T < INTRO_STOPPED && b2) _iv.set(b2.x, 2.2, b2.z - 4); else _iv.set(player.x, 1.3, player.z);
+    if (first) INTRO.look.copy(_iv); else INTRO.look.lerp(_iv, Math.min(1, 0.06 + (T > INTRO_STOPPED ? 0.05 : 0.1)));
+    camera.lookAt(INTRO.look);
+    return;
+  }
+  const e = iease(u);
+  camera.position.set(lerp(a[0], b[0], e), lerp(a[1], b[1], e), lerp(a[2], b[2], e));
+  INTRO.look.set(lerp(la[0], lb[0], e), lerp(la[1], lb[1], e), lerp(la[2], lb[2], e));
+  camera.lookAt(INTRO.look);
+}
+
+function stepIntro(dt) {
+  if (!INTRO.on) return;
+  if (INTRO.t > 0.6 && (pressed.has('pause') || pressed.has('enter') || pressed.has('padA') || pressed.has('padStart'))) { finishIntro(); return; }
+  const T = INTRO.t += dt; GAME.time += dt;
+  world.hour = 17.1 + T / 40;
+  if (!INTRO.bus && T > 5.2) introBus();
+  updateVehicles(Math.min(dt, 1 / 30));
+  driveIntroBus(Math.min(dt, 1 / 30));
+  for (let i = peds.length - 1; i >= 0; i--) { const p = peds[i]; if (p.state !== 'gone') pedAI(p, dt); }
+  spawner(dt);
+  boat.update(dt);
+  FX.update(dt); updateWeather(dt); updateSpeech(dt);
+  if (T > INTRO_STOPPED) introWalk(dt);
+  if (T > INTRO_LEAVE && !INTRO.left) releaseIntroBus();
+  // cuts: a quick dip to black between shots
+  const dip = (T > 5.3 && T < 5.62) || (T > 10.3 && T < 10.62);
+  $('ifade').classList.toggle('on', dip);
+  // camera, then a hand-off into the normal follow camera
+  if (camera.fov !== 52) { camera.fov = 52; camera.updateProjectionMatrix(); }
+  introShot(T);
+  if (T > INTRO_BLEND) {
+    const s = iease((T - INTRO_BLEND) / (INTRO_END - INTRO_BLEND - 0.2));
+    INTRO.cine.p.copy(camera.position); INTRO.cine.q.copy(camera.quaternion);
+    cam.yaw = -Math.PI / 2; cam.pitch = 0.2; cam.curDist = 4.6; cam.fov = 62;
+    updateCamera(dt);
+    camera.position.lerpVectors(INTRO.cine.p, camera.position, s);
+    camera.quaternion.slerpQuaternions ? camera.quaternion.slerpQuaternions(INTRO.cine.q, camera.quaternion.clone(), s) : THREE.Quaternion.slerp(INTRO.cine.q, camera.quaternion.clone(), camera.quaternion, s);
+    camera.fov = lerp(52, 62, s); camera.updateProjectionMatrix();
+    if (T > INTRO_BLEND + 0.2) $('intro').classList.remove('bars');
+  }
+  for (const [id, t0, t1] of INTRO_CARDS) { const on = T > t0 && T < t1; if (INTRO.cards[id] !== on) { INTRO.cards[id] = on; $(id).classList.toggle('on', on); } }
+  camera.getWorldDirection(_iv);
+  updateSky({ x: camera.position.x + _iv.x * 60, z: camera.position.z + _iv.z * 60 });
+  nightLights();
+  WORLD.wtex.offset.x += dt * 0.004;
+  if (T >= INTRO_END) finishIntro();
+}
+
+function finishIntro() {
+  if (!INTRO.on) return;
+  INTRO.on = false;
+  const el = $('intro'); el.hidden = true; el.classList.remove('bars');
+  for (const [id] of INTRO_CARDS) $(id).classList.remove('on');
+  $('ifade').classList.remove('on');
+  if (INTRO.bus && !INTRO.left) {
+    if (INTRO.bus.driver === 'script') { INTRO.bz = INTRO_BUS.stopZ; driveIntroBus(0); }
+    releaseIntroBus();
+  }
+  respawnAt(INTRO_SPOT[0], INTRO_SPOT[1], -Math.PI / 2);
+  camera.fov = cam.fov = 62; camera.updateProjectionMatrix();
+  enterPlay(true);
+}
 // ---------- online: everyone who has the game open shares the island ----------
 // Each player publishes where they are through the room's presence; everyone else draws them as a "ghost".
 // Nothing is authoritative: you only ever change your own game, and damage from another player only lands
 // when both of you have PvP switched on.
 const ghosts = { list: [], byPeer: new Map(), room: null, user: null, me: null, myId: null, sendT: 0, last: null, names: new Map(), shot: 0, shotAt: null, hits: {}, seenHits: new Map(), chatSeen: new Map(), on: false, count: 0 };
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cleanName = s => cleanText(s).replace(/\s+/g, ' ').trim().slice(0, 20);
 const cleanText = s => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').slice(0, 120);
 const GHOST_LOOKS = { ray: HEROES.ray.look, dani: HEROES.dani.look };
 async function startOnline() {
@@ -6946,12 +7148,18 @@ async function startOnline() {
   ghosts.starting = true;
   let room = null, user = null;
   try { if (window.claude && typeof window.claude.use === 'function') { room = await window.claude.use('room'); user = await window.claude.use('user'); } } catch (e) { room = null; }
-  if (!room) return;
-  ghosts.room = room; ghosts.user = user; ghosts.on = true;
+  // on its own website there is no claude.ai room: use the public relay instead
+  if (!window.claude && typeof WebSocket === 'function') { const urls = window.__relayUrls || RELAY_URLS; if (urls.length) room = makeRelayRoom(urls); }
+  if (!room) { ghosts.starting = false; return; }
+  ghosts.room = room; ghosts.user = user; ghosts.on = true; ghosts.relay = !!room.relay;
   try { ghosts.myId = user ? await user.id() : null; } catch (e) { ghosts.myId = null; }
   room.onPeers(ch => { try { onPeersChange(ch); } catch (e) { console.error(e); } }, () => { ghosts.on = false; clearGhosts(); });
 }
-function stopOnline() { ghosts.on = false; clearGhosts(); if (ghosts.room) ghosts.room.presence({ p: null, vt: '' }).catch(() => { }); }
+function stopOnline() {
+  ghosts.on = false; clearGhosts();
+  if (ghosts.room && ghosts.room.relay) { ghosts.room.leave(); ghosts.room = null; ghosts.relay = false; ghosts.starting = false; ghosts.last = null; return; }
+  if (ghosts.room) ghosts.room.presence({ p: null, vt: '' }).catch(() => { });
+}
 function clearGhosts() { for (const g of ghosts.list) dropGhost(g); ghosts.list.length = 0; ghosts.byPeer.clear(); updateOnlineTag(); }
 function onPeersChange(ch) {
   if (!ghosts.on) return;
@@ -6974,7 +7182,7 @@ async function resolveNames(list) {
   try { if (ghosts.user && ids.length) profs = await ghosts.user.profiles(ids); } catch (e) { profs = []; }
   for (const g of list) {
     const pr = profs.find(p => p.id === g.uid);
-    g.name = (pr && pr.name) || 'Someone';
+    g.name = (pr && pr.name) || g.name || 'Someone';
     if (g.tag) g.tag.textContent = g.name;
     if (!g.greeted && g.pres.p) { g.greeted = true; notify(`<b>${escHtml(g.name)}</b> is on the island.`); }
   }
@@ -6988,6 +7196,7 @@ function dropGhost(g) { if (g.m) scene.remove(g.m.g); if (g.veh) scene.remove(g.
 function readPresence(g, pr) {
   g.pres = pr;
   const known = g.seen; g.seen = true;
+  if (ghosts.relay) { const nm = cleanName(pr.n) || 'Someone'; if (nm !== g.name) { g.name = nm; if (g.tag) g.tag.textContent = nm; } }
   // chat
   if (pr.chat && Number.isFinite(pr.chat.t) && pr.chat.t !== g.chat) {
     g.chat = pr.chat.t;
@@ -7044,7 +7253,7 @@ function pvpBlast(x, z, R, power) {
 function noteShot(x, y, z) { ghosts.shot++; ghosts.shotAt = [Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round(z * 10) / 10]; ghosts.sendT = 0; }
 function sendPresence(dt) {
   if (!ghosts.on || !ghosts.room) return;
-  ghosts.sendT -= dt; if (ghosts.sendT > 0) return; ghosts.sendT = 0.1;
+  ghosts.sendT -= dt; if (ghosts.sendT > 0) return; ghosts.sendT = ghosts.relay ? 0.15 : 0.1;
   const v = player.vehicle, f = v || player, r2 = n => Math.round(n * 100) / 100;
   const pr = {
     v: [r2(f.vx || 0), r2(f.vz || 0)], p: [r2(f.x), r2(f.y), r2(f.z), r2(v ? v.h : player.h)],
@@ -7053,10 +7262,12 @@ function sendPresence(dt) {
     vt: v ? v.type : '', vc: v ? (v.color | 0) : 0, vp: v ? r2(v.pitch) : 0, vr: v ? r2(v.roll) : 0, vs: v ? r2(v.vf) : 0,
     st: police.heat, sh: ghosts.shot, sa: ghosts.shotAt, hits: ghosts.hits, uid: ghosts.myId || null
   };
+  if (ghosts.relay) pr.n = cleanName(settings.name) || 'Player';
   if (GAME.state !== 'play' && GAME.state !== 'paused' && GAME.state !== 'shop') { pr.p = null; pr.vt = ''; }
-  const key = JSON.stringify(pr);
-  if (key === ghosts.last) return;
-  ghosts.last = key;
+  const key = JSON.stringify(pr), now = performance.now();
+  // the relay forgets you after a few quiet seconds, so repeat yourself about once a second even when standing still
+  if (key === ghosts.last && !(ghosts.relay && now - (ghosts.sentAt || 0) > 1000)) return;
+  ghosts.last = key; ghosts.sentAt = now;
   ghosts.room.presence(pr).catch(() => { });
 }
 function sayOnline(text) {
@@ -7141,6 +7352,126 @@ function initChat() {
   const inp = $('chatin');
   inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); closeChat(true); } else if (e.key === 'Escape') { e.preventDefault(); closeChat(false); } });
   inp.addEventListener('keyup', e => e.stopPropagation());
+}
+// ---------- online on the website: public relay servers instead of claude.ai's room ----------
+// A tiny MQTT 3.1.1 client over WebSocket (connect, subscribe, publish, ping) and a "room" built on it with the
+// same shape the game already uses: presence(patch) and onPeers(fn). It joins two free public brokers at once so
+// one being down does not split players up; messages carry a sequence number so the copy from the second broker
+// is dropped. Everything received is untrusted and goes through readPresence's checks like any other presence.
+const RELAY_URLS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const RELAY_NS = 'sunlinecity-6q2/v1/p/';
+const _enc = new TextEncoder(), _dec = new TextDecoder();
+
+function mqttStr(s) { const b = _enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; }
+function mqttPacket(head, body) {
+  const len = []; let n = body.length;
+  do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; len.push(d); } while (n > 0);
+  const out = new Uint8Array(1 + len.length + body.length);
+  out[0] = head; out.set(len, 1); out.set(body, 1 + len.length);
+  return out;
+}
+function mqttConn(url, clientId, will, onMsg) {
+  const c = { url, ws: null, ok: false, buf: new Uint8Array(0), retry: 2, timer: 0, closed: false, lastSend: 0 };
+  const send = p => { if (c.ws && c.ws.readyState === 1) { try { c.ws.send(p); c.lastSend = performance.now(); } catch (e) { } } };
+  const later = () => { if (c.closed) return; clearTimeout(c.timer); c.timer = setTimeout(open, c.retry * 1000); c.retry = Math.min(30, c.retry * 2); };
+  const handle = (h, p) => {
+    const type = h >> 4;
+    if (type === 2) { // CONNACK
+      if (p.length < 2 || p[1] !== 0) { try { c.ws.close(); } catch (e) { } return; }
+      c.ok = true; c.retry = 2;
+      send(mqttPacket(0x82, Uint8Array.from([0, 1, ...mqttStr(RELAY_NS + '+'), 0])));
+    } else if (type === 3) { // PUBLISH
+      if (p.length < 2) return;
+      const tl = (p[0] << 8) | p[1]; let off = 2 + tl;
+      if (off > p.length) return;
+      if ((h >> 1) & 3) off += 2; // packet id (we only subscribe at QoS 0, but be safe)
+      if (p.length - off > 6000) return;
+      onMsg(_dec.decode(p.subarray(2, 2 + tl)), _dec.decode(p.subarray(off)));
+    }
+  };
+  const feed = chunk => {
+    const b = new Uint8Array(c.buf.length + chunk.length); b.set(c.buf); b.set(chunk, c.buf.length);
+    let i = 0;
+    while (b.length - i >= 2) {
+      let mul = 1, len = 0, j = i + 1, d, whole = true;
+      do { if (j >= b.length) { whole = false; break; } d = b[j++]; len += (d & 127) * mul; mul *= 128; } while ((d & 128) && mul <= 2097152);
+      if (!whole || j + len > b.length) break;
+      handle(b[i], b.subarray(j, j + len));
+      i = j + len;
+    }
+    c.buf = b.slice(i);
+    if (c.buf.length > 65536) c.buf = new Uint8Array(0);
+  };
+  const open = () => {
+    if (c.closed) return;
+    let ws;
+    try { ws = new WebSocket(url, ['mqtt']); } catch (e) { later(); return; }
+    c.ws = ws; c.buf = new Uint8Array(0); ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      const wp = _enc.encode(will.payload);
+      // clean session + a last will (QoS 0, not retained), 30 s keep-alive
+      const body = [...mqttStr('MQTT'), 4, 0x02 | 0x04, 0, 30, ...mqttStr(clientId), ...mqttStr(will.topic), wp.length >> 8, wp.length & 255, ...wp];
+      send(mqttPacket(0x10, Uint8Array.from(body)));
+    };
+    ws.onmessage = e => { if (e.data instanceof ArrayBuffer) feed(new Uint8Array(e.data)); };
+    ws.onclose = () => { c.ok = false; if (c.ws === ws) c.ws = null; later(); };
+    ws.onerror = () => { };
+  };
+  c.publish = (topic, text) => {
+    if (!c.ok) return;
+    const t = _enc.encode(topic), m = _enc.encode(text), body = new Uint8Array(2 + t.length + m.length);
+    body[0] = t.length >> 8; body[1] = t.length & 255; body.set(t, 2); body.set(m, 2 + t.length);
+    send(mqttPacket(0x30, body));
+  };
+  c.keepAlive = () => { if (c.ok && performance.now() - c.lastSend > 15000) send(Uint8Array.from([0xc0, 0])); };
+  c.close = () => { c.closed = true; clearTimeout(c.timer); if (c.ws) { send(Uint8Array.from([0xe0, 0])); try { c.ws.close(); } catch (e) { } } c.ok = false; };
+  open();
+  return c;
+}
+
+function makeRelayRoom(urls) {
+  const me = ('p' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36).slice(-5)).slice(0, 20);
+  const topic = RELAY_NS + me, bye = JSON.stringify({ bye: 1 });
+  const peers = new Map(); // id -> { e, seq, heard, byeAt }
+  let mine = {}, seq = 0, cb = null;
+  const self = () => ({ peer: me, by: null, isMe: true, sameTab: true, kind: 'viewer', guest: true, presence: mine });
+  const emit = (joined, left, updated) => { if (cb) try { cb({ peers: [self(), ...[...peers.values()].map(x => x.e)], joined, left, updated }); } catch (e) { console.error(e); } };
+  const onMsg = (t, text) => {
+    if (t.slice(0, RELAY_NS.length) !== RELAY_NS) return;
+    const id = t.slice(RELAY_NS.length);
+    if (id === me || !/^[a-z0-9]{4,23}$/.test(id)) return;
+    let m; try { m = JSON.parse(text); } catch (e) { return; }
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return;
+    const now = performance.now() / 1000, x = peers.get(id);
+    if (m.bye) { if (x) x.byeAt = now; return; }
+    const q = Number.isFinite(m.q) ? m.q : 0;
+    if (x && q <= x.seq) return; // the same message through the other broker, or an old one
+    if (!x && peers.size >= 24) return;
+    const e = { peer: id, by: null, isMe: false, sameTab: false, kind: 'viewer', guest: true, presence: m };
+    if (x) { x.e = e; x.seq = q; x.heard = now; x.byeAt = 0; emit([], [], [e]); }
+    else { peers.set(id, { e, seq: q, heard: now, byeAt: 0 }); emit([e], [], []); }
+  };
+  const conns = urls.map(u => mqttConn(u, me, { topic, payload: bye }, onMsg));
+  const sweep = setInterval(() => {
+    const now = performance.now() / 1000, gone = [];
+    for (const [id, x] of peers) if ((x.byeAt && now - x.heard > 1.2) || now - x.heard > 8) { peers.delete(id); gone.push(x.e); }
+    if (gone.length) emit([], gone, []);
+    for (const c of conns) c.keepAlive();
+  }, 1000);
+  const room = {
+    relay: true,
+    presence: async patch => {
+      mine = Object.assign({}, mine, patch); seq++;
+      const text = JSON.stringify(Object.assign({}, mine, { q: seq }));
+      if (text.length > 4000) return;
+      for (const c of conns) c.publish(topic, text);
+    },
+    onPeers: fn => { cb = fn; setTimeout(() => emit([self()], [], []), 0); return () => { cb = null; }; },
+    connected: () => conns.some(c => c.ok),
+    leave: () => { for (const c of conns) { c.publish(topic, bye); c.close(); } clearInterval(sweep); peers.clear(); cb = null; }
+  };
+  addEventListener('pagehide', () => { for (const c of conns) c.publish(topic, bye); });
+  return room;
 }
 })();
 </script>
