@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Side Door</title>
+<meta name="description" content="The apps we make, one tap away.">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Side Door">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="store.css">
+</head>
+<body>
+<main id="view" aria-live="polite"></main>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-scrim" data-close></div>
+  <section class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div id="sheet-body"></div>
+  </section>
+</div>
+
+<div id="player" hidden>
+  <div class="player-frame"></div>
+  <button id="fab" type="button" aria-label="App menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg></button>
+  <div id="pmenu" hidden>
+    <div class="pmenu-scrim" data-pclose></div>
+    <div class="pmenu-card" role="dialog" aria-modal="true" aria-labelledby="pmenu-title">
+      <div class="pmenu-head"><img id="pmenu-icon" alt=""><b id="pmenu-title"></b></div>
+      <button type="button" class="pmenu-row" id="pm-close">Back to Side Door</button>
+      <button type="button" class="pmenu-row" id="pm-reload">Restart app</button>
+      <button type="button" class="pmenu-row" id="pm-install">Add to Home Screen…</button>
+      <button type="button" class="pmenu-row pmenu-cancel" data-pclose>Keep playing</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="store.js"></script>
+</body>
+</html>

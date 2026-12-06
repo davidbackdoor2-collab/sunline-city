@@ -1,0 +1,62 @@
+{
+  "store": {
+    "name": "Side Door",
+    "tagline": "The apps we make, one tap away."
+  },
+  "apps": [
+    {
+      "id": "sunline-city",
+      "name": "Sunline City",
+      "subtitle": "Open-world island crime game",
+      "category": "Game",
+      "url": "../",
+      "icon": "apps/sunline-city/icon.png",
+      "color": "#ff5b3a",
+      "hero": "apps/sunline-city/hero.jpg",
+      "featured": true,
+      "orientation": "landscape",
+      "screenshots": [
+        "apps/sunline-city/shot-1.jpg",
+        "apps/sunline-city/shot-2.jpg",
+        "apps/sunline-city/shot-3.jpg"
+      ],
+      "facts": [
+        { "label": "Category", "value": "Game" },
+        { "label": "Plays best", "value": "Landscape" },
+        { "label": "Controls", "value": "Touch or keys" },
+        { "label": "Players", "value": "Solo + online" }
+      ],
+      "description": [
+        "Rosa's Diner on the boardwalk goes to auction in a week unless someone clears the $25,000 debt. You have $200, a bus ticket stub and a whole island of unlocked cars.",
+        "Drive, fly helicopters, ride jetskis and motorbikes. Take on 12 story jobs, including a bank heist and a military base. The police only know what witnesses report, the roads get slick in the rain, and night falls on the island.",
+        "Everyone playing online shares the island. Chat is public, and Player vs player is off unless you switch it on in Settings. Progress saves on your phone."
+      ],
+      "source": "https://github.com/davidbackdoor2-collab/sunline-city",
+      "versions": [
+        {
+          "version": "1.2",
+          "date": "2026-12-04",
+          "notes": [
+            "Pull up next to a job's red ring in any vehicle to start it.",
+            "Job markers are now tall red beacons, easier to spot.",
+            "The pause map can be dragged, pinch-zoomed and centred on you."
+          ]
+        },
+        {
+          "version": "1.1",
+          "date": "2026-12-04",
+          "notes": [
+            "New opening intro.",
+            "Side jobs are optional.",
+            "Online play: share the island with everyone on the website."
+          ]
+        },
+        {
+          "version": "1.0",
+          "date": "2026-12-04",
+          "notes": ["First release."]
+        }
+      ]
+    }
+  ]
+}

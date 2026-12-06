@@ -4,6 +4,8 @@ An open-world island crime game that runs in the browser. Rosa's Diner on the bo
 
 **Play:** open `index.html`, or the GitHub Pages site for this repository.
 
+**On iPhone:** get it from [Side Door](https://davidbackdoor2-collab.github.io/sunline-city/store/), our unofficial app store (see [`store/`](store/README.md)), or open the game in Safari and use Share → Add to Home Screen.
+
 - Drive, fly helicopters, ride jetskis and motorbikes
 - 12 story jobs, including a bank heist and a military base
 - Gun store, random street events, police that only know what witnesses report
