@@ -118,7 +118,7 @@ h1,h2,h3,p{margin:0}
 .app-head h1{font:700 24px/1.15 var(--font-display)}
 .app-head .sub{font-size:15px;color:var(--label2);margin-top:3px}
 .actions{display:flex;align-items:center;gap:10px;margin-top:14px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 22px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:16px;font-weight:700}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;min-width:84px;padding:7px 22px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:16px;font-weight:700}
 .btn:active{opacity:.7}
 .btn.big{width:100%;min-height:50px;border-radius:14px;font-size:17px}
 .btn.soft{background:var(--accent-fill);color:var(--accent)}
@@ -161,6 +161,21 @@ h1,h2,h3,p{margin:0}
 .info-row+.info-row{border-top:1px solid var(--sep)}
 .info-row span{color:var(--label2)}
 .info-row b{font-weight:500;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.danger{display:block;width:100%;margin-top:14px;padding:13px 16px;border-radius:var(--r-card);background:var(--card);box-shadow:var(--shadow);color:var(--badge);font-size:17px;text-align:center}
+.danger:active{background:var(--fill)}
+
+/* Download progress: replaces the Get button while an app downloads; tap to stop */
+.ring{background:none!important;padding:0!important;display:inline-grid;place-items:center;min-height:34px}
+.ring-svg{width:32px;height:32px;display:block}
+.ring-svg .track{fill:none;stroke:var(--fill);stroke-width:3}
+.ring-svg .arc{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset .25s}
+.ring-svg .stop{fill:var(--accent)}
+.ring-svg.spin{animation:spin .9s linear infinite}
+.feature .strip .ring .track{stroke:rgba(255,255,255,.3)}
+.feature .strip .ring .arc{stroke:#fff}
+.feature .strip .ring .stop{fill:#fff}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* ---------- Bottom sheet ---------- */
 .sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center}

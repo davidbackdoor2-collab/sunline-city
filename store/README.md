@@ -7,12 +7,18 @@ An unofficial app store for the web apps and games we build. Open it in Safari o
 ## What it does
 
 - Lists every app in `apps.json`, with a featured card, screenshots, What's New and version history.
+- **Get** downloads the app onto the phone: its page plus every script, style, font and image it uses, with a progress ring (tap it to stop). Downloaded apps work offline.
 - **Open** runs the app full screen inside the store. A floating button (drag it anywhere) brings back the menu: back to the store, restart, or add to Home Screen.
+- **Update** appears when the catalog has a newer version than the one downloaded; it downloads the new copy and drops the old one.
+- **Delete App** on an app's page frees the space. Saved progress stays.
 - **Add to Home Screen** walks you through giving any app its own icon.
-- Shows an **Update** badge when an app has a newer version than the one you last opened.
-- Works offline once it has been opened (the store itself; each app needs its own connection).
+- The store itself opens offline too.
 
-iPhones only install native apps through Apple, so these are web apps: no download, nothing to sign or renew every 7 days.
+iPhones only install native apps through Apple, so these are web apps: nothing to sign or renew every 7 days.
+
+### How downloads work
+
+`store.js` fetches the app's page, reads it for the files it loads (scripts, stylesheets, the fonts inside them, icons, images) and saves everything in Cache Storage under `sidedoor-app:<id>:<stamp>`. `sw.js` then serves the app from `store/app/<id>/`, answering every request from that cache, including scripts and fonts from CDNs. Anything the app loads later that wasn't found up front is saved the first time it's used online. If an app loads files from code (for example `fetch('levels.json')`), list them in `files` so they're downloaded with it.
 
 ## Adding an app
 
@@ -44,7 +50,10 @@ Add an entry to the `apps` list in `apps.json`:
 - Put the newest version first in `versions`. Adding a version is what lights up the Update badge.
 - Icons: a square PNG, at least 256×256, no rounded corners (the store rounds them).
 - Screenshots: 16:9 JPEGs, about 1280×720.
-- Set `"embed": false` for a site that refuses to run inside another page; Open then goes straight to it.
+- `files` (optional): extra files the app loads from code, relative to its `url`.
+- Set `"embed": false` for a site that refuses to run inside another page; it isn't downloaded and Open goes straight to it.
 - Only one app should be `"featured": true`; it gets the big card at the top.
 
-Apps on the same `github.io` address as the store work best: they open inside it, and their saved progress is shared between the store and the Home Screen icon.
+Apps on the same `github.io` address as the store work best. Apps from other sites download too, as long as those sites allow it.
+
+On iPhone, each Home Screen app keeps its own saved data: progress made inside Side Door, in Safari, and from an app's own Home Screen icon are three separate saves.

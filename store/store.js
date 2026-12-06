@@ -1,6 +1,8 @@
 /* Side Door: an unofficial app store for the web apps we build.
-   Reads apps.json, lists the apps, runs them full screen inside the store,
-   and walks you through putting any of them on the Home Screen. */
+   Reads apps.json and lists the apps. Get downloads an app onto the device
+   (every file it needs, kept in Cache Storage) so it runs full screen inside
+   the store, offline too. Also walks you through giving an app its own
+   Home Screen icon. */
 (() => {
 'use strict';
 
@@ -18,6 +20,9 @@ const CATALOG_URL = new URL('apps.json', location.href);
 const STORE_URL = new URL('./', location.href).href;
 const STATE_KEY = 'sidedoor:v1';
 const CATALOG_KEY = 'sidedoor:catalog';
+// Downloaded apps live in caches named "sidedoor-app:<id>:<stamp>"; sw.js serves them.
+const APP_PREFIX = 'sidedoor-app:';
+const META = '.sidedoor.json';
 
 const ua = navigator.userAgent;
 const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -25,6 +30,7 @@ const isAndroid = /Android/.test(ua);
 const isStandalone = () => navigator.standalone === true ||
   matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
 const isTouch = matchMedia('(pointer: coarse)').matches;
+const canDownload = window.isSecureContext && 'caches' in window && 'serviceWorker' in navigator;
 
 const ICON = {
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -36,8 +42,8 @@ const ICON = {
 
 /* ---------- Saved state ---------- */
 const state = (() => {
-  const base = { seen: {}, fab: null, hideBanner: false };
-  try { return Object.assign(base, JSON.parse(localStorage.getItem(STATE_KEY) || '{}')); }
+  const base = { installed: {}, fab: null, hideBanner: false };
+  try { const s = Object.assign(base, JSON.parse(localStorage.getItem(STATE_KEY) || '{}')); delete s.seen; return s; }
   catch { return base; }
 })();
 const save = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch {} };
@@ -51,7 +57,7 @@ function useCatalog(text) {
   const data = JSON.parse(text);
   if (!data || !Array.isArray(data.apps)) throw new Error('apps.json has no "apps" list');
   data.store = Object.assign({ name: 'Side Door', tagline: '' }, data.store);
-  data.apps = data.apps.filter(a => a && a.id && a.name && a.url);
+  data.apps = data.apps.filter(a => a && /^[a-z0-9][a-z0-9_-]*$/i.test(a.id || '') && a.name && a.url);
   catalog = data;
   catalogText = text;
 }
@@ -70,9 +76,23 @@ async function fetchCatalog() {
 const byId = id => catalog && catalog.apps.find(a => a.id === id);
 const abs = u => new URL(u, CATALOG_URL).href;
 const latest = app => (app.versions && app.versions[0]) || null;
-const versionOf = app => (latest(app) ? String(latest(app).version) : '');
-const hasUpdate = app => state.seen[app.id] != null && state.seen[app.id] !== versionOf(app);
+const versionOf = app => (latest(app) ? String(latest(app).version) : '0');
 const listingURL = app => STORE_URL + '#/app/' + encodeURIComponent(app.id);
+
+// Where an app lives online, and where its downloaded copy is served inside the store.
+const entryURL = app => abs(app.url);
+const origBase = app => new URL('./', entryURL(app)).href;
+const localBase = app => STORE_URL + 'app/' + app.id + '/';
+const localEntry = app => localBase(app) + entryURL(app).slice(origBase(app).length);
+
+const installed = app => state.installed[app.id] || null;
+const hasUpdate = app => !!installed(app) && installed(app).version !== versionOf(app);
+const downloads = new Map(); // id -> { progress, ctrl }
+function action(app) {
+  if (!canDownload || app.embed === false) return 'open';
+  if (!installed(app)) return 'get';
+  return hasUpdate(app) ? 'update' : 'open';
+}
 
 /* ---------- Helpers ---------- */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
@@ -89,12 +109,211 @@ function fmtDate(iso) {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1e6) return Math.max(1, Math.round(bytes / 1e3)) + ' KB';
+  return (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + ' MB';
+}
+
 let toastTimer = 0;
 function toast(msg, ms = 2600) {
   toastEl.textContent = msg;
   toastEl.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms);
+}
+
+/* ---------- Downloading ---------- */
+const RING = 2 * Math.PI * 13;
+function ring(p) {
+  const spin = p < 0.02;
+  return `<svg viewBox="0 0 32 32" class="ring-svg${spin ? ' spin' : ''}" aria-hidden="true">
+    <circle cx="16" cy="16" r="13" class="track"/>
+    <circle cx="16" cy="16" r="13" class="arc" transform="rotate(-90 16 16)" style="stroke-dasharray:${RING};stroke-dashoffset:${RING * (spin ? 0.75 : 1 - p)}"/>
+    <rect x="11.5" y="11.5" width="9" height="9" rx="2" class="stop"/></svg>`;
+}
+function paintProgress(id) {
+  const dl = downloads.get(id);
+  if (!dl) return;
+  document.querySelectorAll(`[data-cancel="${id}"]`).forEach(b => {
+    const svg = b.querySelector('svg');
+    const spin = dl.progress < 0.02;
+    svg.classList.toggle('spin', spin);
+    svg.querySelector('.arc').style.strokeDashoffset = RING * (spin ? 0.75 : 1 - dl.progress);
+    b.setAttribute('aria-valuenow', Math.round(dl.progress * 100));
+  });
+}
+
+async function download(app) {
+  if (downloads.has(app.id)) return;
+  const dl = { progress: 0, ctrl: new AbortController() };
+  downloads.set(app.id, dl);
+  render();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const name = APP_PREFIX + app.id + ':' + Date.now();
+  const wasUpdate = !!installed(app);
+  try {
+    const got = await fetchApp(app, name, dl.ctrl.signal, p => {
+      dl.progress = Math.max(dl.progress, Math.min(p, 0.99));
+      paintProgress(app.id);
+    });
+    for (const k of await caches.keys()) {
+      if (k.startsWith(APP_PREFIX + app.id + ':') && k !== name) await caches.delete(k);
+    }
+    state.installed[app.id] = { version: versionOf(app), bytes: got.bytes, cache: name, at: Date.now() };
+    save();
+    toast(wasUpdate ? `${app.name} is up to date` : `${app.name} is ready to play`);
+  } catch (err) {
+    await caches.delete(name).catch(() => {});
+    if (err.name !== 'AbortError') {
+      toast(navigator.onLine === false ? "You're offline. Try again once you're connected."
+        : `Couldn't download ${app.name}. Try again.`, 3600);
+      console.warn('Side Door download failed', err);
+    }
+  } finally {
+    downloads.delete(app.id);
+    render();
+  }
+}
+
+// Fetch an app's page and everything it points to (scripts, styles, fonts,
+// images, icons, plus any "files" listed in the catalog) into one cache.
+async function fetchApp(app, cacheName, signal, onProgress) {
+  const cache = await caches.open(cacheName);
+  const entry = entryURL(app);
+  const queue = [];
+  const done = new Map(); // url -> fraction downloaded
+  let bytes = 0;
+  const report = () => { let s = 0; done.forEach(v => { s += v; }); onProgress(queue.length ? s / queue.length : 0); };
+  const add = (raw, base) => {
+    if (!raw || /^(data|blob|javascript|mailto|about):/i.test(raw.trim())) return;
+    let u;
+    try { u = new URL(raw.trim(), base); } catch { return; }
+    if (!/^https?:$/.test(u.protocol)) return;
+    u.hash = '';
+    if (done.has(u.href)) return;
+    done.set(u.href, 0);
+    queue.push(u.href);
+  };
+  add(entry, entry);
+  (app.files || []).forEach(f => add(f, entry));
+
+  const one = async href => {
+    const got = await grab(href, cache, signal, f => { done.set(href, f); report(); });
+    done.set(href, 1);
+    report();
+    if (!got) return;
+    bytes += got.size;
+    if (got.html != null) findInHTML(got.html, got.url, add);
+    if (got.css != null) findInCSS(got.css, got.url, add);
+  };
+
+  await new Promise((resolve, reject) => {
+    let next = 0, active = 0, failed = false;
+    const pump = () => {
+      if (failed) return;
+      while (active < 4 && next < queue.length) {
+        const href = queue[next++];
+        active++;
+        one(href).then(() => { active--; pump(); }, err => { failed = true; reject(err); });
+      }
+      if (active === 0 && next >= queue.length) resolve();
+    };
+    pump();
+  });
+
+  await cache.put(localBase(app) + META, new Response(JSON.stringify({
+    id: app.id, version: versionOf(app), base: origBase(app), entry, bytes, at: Date.now(),
+  }), { headers: { 'content-type': 'application/json' } }));
+  return { bytes };
+}
+
+async function grab(href, cache, signal, onFrac) {
+  const same = new URL(href).origin === location.origin;
+  let res;
+  try {
+    res = await fetch(href, { mode: same ? 'same-origin' : 'cors', credentials: same ? 'same-origin' : 'omit', cache: 'no-cache', signal });
+  } catch (err) {
+    if (err.name === 'AbortError' || same) throw err;
+    // No CORS headers: keep an opaque copy, which still works for scripts and images.
+    res = await fetch(href, { mode: 'no-cors', cache: 'no-cache', signal });
+    await cache.put(href, res);
+    return { size: 0, url: href };
+  }
+  if (!res.ok) {
+    if (res.status === 404 || res.status === 410) return null; // missing online too
+    throw new Error(`HTTP ${res.status} for ${href}`);
+  }
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  const kind = type.includes('html') ? 'html' : type.includes('css') ? 'css' : '';
+  const total = +res.headers.get('content-length') || 0;
+  const chunks = [];
+  let size = 0;
+  // Store while reading our own copy of the stream, which drives the progress ring.
+  const putting = res.redirected ? null : cache.put(href, res.clone());
+  if (res.body) {
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (kind || res.redirected) chunks.push(value);
+      if (total) onFrac(Math.min(size / total, 0.99));
+    }
+  }
+  if (putting) await putting;
+  else {
+    // A redirected response can't stand in for a page load, so store a clean copy.
+    await cache.put(href, new Response(new Blob(chunks), { headers: { 'content-type': type || 'application/octet-stream' } }));
+  }
+  const out = { size, url: res.url || href };
+  if (kind) out[kind] = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+  return out;
+}
+
+function findInHTML(text, base, add) {
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const b = doc.querySelector('base[href]');
+  if (b) base = new URL(b.getAttribute('href'), base).href;
+  const rels = /(^|\s)(stylesheet|icon|apple-touch-icon|apple-touch-icon-precomposed|manifest|preload|modulepreload|prefetch)(\s|$)/i;
+  doc.querySelectorAll('script[src]').forEach(el => add(el.getAttribute('src'), base));
+  doc.querySelectorAll('link[href]').forEach(el => { if (rels.test(el.getAttribute('rel') || '')) add(el.getAttribute('href'), base); });
+  doc.querySelectorAll('img[src],audio[src],video[src],source[src],track[src],video[poster]').forEach(el =>
+    add(el.getAttribute('src') || el.getAttribute('poster'), base));
+  doc.querySelectorAll('img[srcset],source[srcset]').forEach(el =>
+    el.getAttribute('srcset').split(',').forEach(s => add(s.trim().split(/\s+/)[0], base)));
+  doc.querySelectorAll('style').forEach(el => findInCSS(el.textContent, base, add));
+}
+
+function findInCSS(text, base, add) {
+  for (const m of text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) add(m[2], base);
+  for (const m of text.matchAll(/@import\s+(['"])([^'"]+)\1/g)) add(m[2], base);
+}
+
+async function deleteApp(app) {
+  if (!confirm(`Delete ${app.name}? Your saved progress stays.`)) return;
+  for (const k of await caches.keys()) if (k.startsWith(APP_PREFIX + app.id + ':')) await caches.delete(k);
+  delete state.installed[app.id];
+  save();
+  render();
+  toast(`${app.name} deleted`);
+}
+
+// Drop records of apps whose files the system has cleared, and half-finished downloads.
+async function tidy() {
+  if (!canDownload) return;
+  const keys = await caches.keys();
+  let changed = false;
+  for (const [id, rec] of Object.entries(state.installed)) {
+    if (!keys.includes(rec.cache)) { delete state.installed[id]; changed = true; }
+  }
+  for (const k of keys) {
+    if (!k.startsWith(APP_PREFIX)) continue;
+    const id = k.slice(APP_PREFIX.length).split(':')[0];
+    const rec = state.installed[id];
+    if (!downloads.has(id) && (!rec || rec.cache !== k)) await caches.delete(k);
+  }
+  if (changed) { save(); render(); }
 }
 
 /* ---------- Views ---------- */
@@ -127,17 +346,23 @@ function render() {
   onScroll();
 }
 
-function getButton(app, label = 'Open') {
-  return `<button type="button" class="get" data-open="${esc(app.id)}" aria-label="${esc(label + ' ' + app.name)}">${esc(label)}</button>`;
+function getButton(app, cls = 'get') {
+  const dl = downloads.get(app.id);
+  if (dl) {
+    return `<button type="button" class="${cls} ring" data-cancel="${app.id}" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+      aria-valuenow="${Math.round(dl.progress * 100)}" aria-label="Downloading ${esc(app.name)}. Tap to stop.">${ring(dl.progress)}</button>`;
+  }
+  const label = { get: 'Get', update: 'Update', open: 'Open' }[action(app)];
+  return `<button type="button" class="${cls}" data-open="${app.id}" aria-label="${esc(label + ' ' + app.name)}">${label}</button>`;
 }
 
 function row(app, line) {
   return `<div class="row">
-    <a class="row-main" href="#/app/${encodeURIComponent(app.id)}" data-go>
+    <a class="row-main" href="#/app/${app.id}" data-go>
       <img class="icon" src="${esc(abs(app.icon))}" alt="" width="64" height="64">
       <span class="meta"><b>${esc(app.name)}</b>${line}</span>
     </a>
-    ${getButton(app, hasUpdate(app) ? 'Update' : 'Open')}
+    ${getButton(app)}
   </div>`;
 }
 
@@ -146,6 +371,7 @@ function homeView() {
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   const featured = apps.find(a => a.featured) || apps[0];
   const updates = apps.filter(hasUpdate);
+  const mine = apps.filter(installed);
   let html = `<div class="page">
     <header class="home-top">
       <div><div class="eyebrow">${esc(today)}</div><h1 class="large-title">${esc(store.name)}</h1></div>
@@ -170,9 +396,9 @@ function homeView() {
     const art = featured.hero || (featured.screenshots || [])[0];
     const v = latest(featured);
     html += `<div class="feature" style="--app:${esc(featured.color || '#333')}">
-      <a class="feature-link" href="#/app/${encodeURIComponent(featured.id)}" data-go aria-label="${esc(featured.name)}"></a>
+      <a class="feature-link" href="#/app/${featured.id}" data-go aria-label="${esc(featured.name)}"></a>
       <div class="art">${art ? `<img src="${esc(abs(art))}" alt="">` : ''}</div>
-      <div class="copy"><div class="eyebrow">${hasUpdate(featured) ? 'Just updated' : 'Featured ' + esc((featured.category || 'app').toLowerCase())}</div>
+      <div class="copy"><div class="eyebrow">${hasUpdate(featured) ? 'Update available' : 'Featured ' + esc((featured.category || 'app').toLowerCase())}</div>
         <h2>${esc(featured.name)}</h2></div>
       <div class="strip">
         <img src="${esc(abs(featured.icon))}" alt="" width="44" height="44">
@@ -183,7 +409,7 @@ function homeView() {
   }
 
   if (updates.length) {
-    html += `<section class="section"><div class="section-head"><h2>Updated</h2><span>since you last played</span></div>
+    html += `<section class="section"><div class="section-head"><h2>Updates</h2><span>${updates.length} available</span></div>
       <div class="list">${updates.map(a => {
         const v = latest(a);
         const note = v && v.notes && v.notes[0] ? ': ' + esc(v.notes[0]) : '';
@@ -199,8 +425,10 @@ function homeView() {
     </section>`;
   }
 
-  html += `<p class="foot">New projects show up here as soon as they're added.<br>
-    ${esc(store.name)} is unofficial: apps run from the web, so nothing goes through Apple.</p></div>`;
+  const used = mine.reduce((n, a) => n + (installed(a).bytes || 0), 0);
+  html += `<p class="foot">${mine.length ? `${mine.length} app${mine.length > 1 ? 's' : ''} downloaded · ${fmtSize(used)} · they work offline<br>` : ''}
+    New projects show up here as soon as they're added.<br>
+    ${esc(store.name)} is unofficial: apps come from the web, so nothing goes through Apple.</p></div>`;
   return html;
 }
 
@@ -209,16 +437,18 @@ function appView(id) {
   const nav = (title, share) => `<nav class="nav" id="nav">
     <button type="button" class="nav-btn" data-back>${ICON.back}<span>${esc(catalog.store.name)}</span></button>
     <span class="nav-title">${esc(title)}</span>
-    ${share ? `<button type="button" class="nav-btn" data-share="${esc(id)}" aria-label="Share">${ICON.share}</button>` : '<span></span>'}
+    ${share ? `<button type="button" class="nav-btn" data-share="${app.id}" aria-label="Share">${ICON.share}</button>` : '<span></span>'}
   </nav>`;
   if (!app) {
     return nav('', false) + `<div class="page app-page"><div class="error"><b>This app isn't here any more</b>
       <p>It may have been renamed or taken down.</p><button type="button" class="btn" data-back>See all apps</button></div></div>`;
   }
   const v = latest(app);
+  const own = installed(app);
   const older = (app.versions || []).slice(1);
   const facts = [];
   if (v) facts.push({ label: 'Version', value: v.version });
+  if (own && own.bytes) facts.push({ label: 'Size', value: fmtSize(own.bytes) });
   (app.facts || []).forEach(f => facts.push(f));
   const shots = app.screenshots || [];
   const paras = Array.isArray(app.description) ? app.description : (app.description ? [app.description] : []);
@@ -230,8 +460,8 @@ function appView(id) {
         <h1>${esc(app.name)}</h1>
         <p class="sub">${esc(app.subtitle || '')}</p>
         <div class="actions">
-          <button type="button" class="btn" data-open="${esc(app.id)}">${hasUpdate(app) ? 'Update' : 'Open'}</button>
-          <button type="button" class="round" data-install="${esc(app.id)}" aria-label="Add ${esc(app.name)} to Home Screen">${ICON.add}</button>
+          ${getButton(app, 'btn')}
+          <button type="button" class="round" data-install="${app.id}" aria-label="Add ${esc(app.name)} to Home Screen">${ICON.add}</button>
         </div>
       </div>
     </header>`;
@@ -263,17 +493,21 @@ function appView(id) {
   html += `<section class="block"><div class="install-card">
       <div class="glyph">${ICON.add}</div>
       <div class="txt"><b>Give it its own icon</b><p>Add ${esc(app.name)} to your Home Screen to open it straight from there.</p></div>
-      <button type="button" class="get" data-install="${esc(app.id)}">How</button>
+      <button type="button" class="get" data-install="${app.id}">How</button>
     </div></section>`;
 
+  const url = new URL(entryURL(app));
   const info = [];
   if (app.category) info.push(['Category', esc(app.category)]);
   if (v) info.push(['Version', esc(v.version)]);
   if (v && v.date) info.push(['Updated', fmtDate(v.date)]);
-  info.push(['Address', `<a href="${esc(abs(app.url))}" target="_blank" rel="noopener">${esc(new URL(abs(app.url)).host + new URL(abs(app.url)).pathname)}</a>`]);
+  if (own) info.push(['On this device', `${own.bytes ? fmtSize(own.bytes) + ' · ' : ''}version ${esc(own.version)}`]);
+  info.push(['Web address', `<a href="${esc(url.href)}" target="_blank" rel="noopener">${esc(url.host + url.pathname)}</a>`]);
   if (app.source) info.push(['Source code', `<a href="${esc(app.source)}" target="_blank" rel="noopener">View on GitHub</a>`]);
   html += `<section class="block"><h2>Information</h2><div class="info">${info.map(([k, val]) =>
-    `<div class="info-row"><span>${k}</span><b>${val}</b></div>`).join('')}</div></section></div>`;
+    `<div class="info-row"><span>${k}</span><b>${val}</b></div>`).join('')}</div>
+    ${own && !downloads.has(app.id) ? `<button type="button" class="danger" data-delete="${app.id}">Delete App</button>` : ''}
+    </section></div>`;
   return html;
 }
 
@@ -306,8 +540,8 @@ const addKey = `<span class="kbd">${ICON.add}Add to Home Screen</span>`;
 function installSheet(app) {
   const name = app ? app.name : catalog.store.name;
   const icon = app ? abs(app.icon) : 'icons/icon-180.png';
-  const url = app ? abs(app.url) : STORE_URL;
-  const head = `<div class="who"><img class="icon" src="${esc(icon)}" alt="" width="72" height="72"><h2 id="sheet-title">Add ${esc(name)} to your Home Screen</h2></div>`;
+  const url = app ? entryURL(app) : STORE_URL;
+  const head = `<div class="who"><img class="icon" src="${esc(icon)}" alt="" width="60" height="60"><h2 id="sheet-title">Add ${esc(name)} to your Home Screen</h2></div>`;
   const copyBtn = `<button type="button" class="btn big soft" data-copy="${esc(url)}">Copy link</button>`;
   let body;
 
@@ -324,7 +558,7 @@ function installSheet(app) {
       const openStep = `<li><span class="n">%N</span><span class="t">Open ${esc(name)} in Safari
         <small>${isStandalone() ? 'If it opens in a pop-up browser, tap its Safari button to move it over.' : 'It opens in a new tab.'}</small></span>
         <a class="get" href="${esc(url)}" target="_blank" rel="noopener">Open</a></li>`;
-      body = `<p class="lead">You can already play it from here. This gives it an icon of its own.</p>
+      body = `<p class="lead">You can already play it here in ${esc(catalog.store.name)}. This gives it an icon of its own.</p>
         <ol class="steps">${number([openStep, shareStep, addStep, doneStep])}</ol>
         <div class="btns">${copyBtn}</div>`;
     }
@@ -345,31 +579,40 @@ function installSheet(app) {
       <div class="btns">${copyBtn}</div>
       <p class="fine">On a computer, Chrome and Edge can install it too: look for the install button in the address bar.</p>`;
   }
-  openSheet(head + body + `<p class="fine">Apps here are websites, so there's no App Store download and nothing to sign or renew.</p>`);
+  const fine = app
+    ? `Your iPhone keeps saved progress separately for each Home Screen app, so progress in ${esc(catalog.store.name)} doesn't carry over to the new icon.`
+    : `Apps here come from the web, so there's no App Store download and nothing to sign or renew.`;
+  openSheet(head + body + `<p class="fine">${fine}</p>`);
 }
 
 /* ---------- Player ---------- */
 let current = null;
 let frame = null;
 
-function openApp(id) {
+async function openApp(id) {
   const app = byId(id);
   if (!app) return;
   closeSheet();
-  if (app.embed === false) { // sites that refuse to run inside another page
-    window.open(abs(app.url), '_blank', 'noopener');
-    state.seen[app.id] = versionOf(app); save(); render();
-    return;
+  if (app.embed === false) { window.open(entryURL(app), '_blank', 'noopener'); return; }
+  const what = action(app);
+  if (what === 'get' || what === 'update') { download(app); return; }
+  let src = entryURL(app);
+  if (canDownload && installed(app)) {
+    // The downloaded copy is served by sw.js; give it a moment to be ready.
+    const ready = await Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise(r => setTimeout(r, 4000, false))]);
+    if (ready) src = localEntry(app);
   }
+  play(app, src);
+}
+
+function play(app, src) {
   current = app;
-  state.seen[app.id] = versionOf(app);
-  save();
   // A fresh iframe each time keeps the store's back history clean.
   if (frame) frame.remove();
   frame = document.createElement('iframe');
   frame.title = app.name;
-  frame.setAttribute('allow', 'fullscreen; autoplay; gamepad; accelerometer; gyroscope; clipboard-write; web-share; screen-wake-lock');
-  frame.src = abs(app.url);
+  frame.setAttribute('allow', 'fullscreen; autoplay; gamepad; accelerometer; gyroscope; clipboard-write; screen-wake-lock');
+  frame.src = src;
   playerFrame.appendChild(frame);
   $('#pmenu-icon').src = abs(app.icon);
   $('#pmenu-title').textContent = app.name;
@@ -384,7 +627,6 @@ function openApp(id) {
     toast('Tap the floating button to get back here', 3600);
     try { localStorage.setItem('sidedoor:fabtip', '1'); } catch {}
   }
-  render();
 }
 
 function closeApp() {
@@ -460,10 +702,12 @@ pmenu.addEventListener('click', e => { if (e.target.closest('[data-pclose]')) pm
 
 /* ---------- Events ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-open],[data-install],[data-install-store],[data-hide-banner],[data-back],[data-share],[data-history],[data-copy],[data-retry],[data-close],[data-go]');
+  const t = e.target.closest('[data-open],[data-cancel],[data-delete],[data-install],[data-install-store],[data-hide-banner],[data-back],[data-share],[data-history],[data-copy],[data-retry],[data-close],[data-go]');
   if (!t) return;
   const d = t.dataset;
   if (d.open) { e.preventDefault(); openApp(d.open); }
+  else if (d.cancel) { const dl = downloads.get(d.cancel); if (dl) dl.ctrl.abort(); }
+  else if (d.delete) { const app = byId(d.delete); if (app) deleteApp(app); }
   else if (d.install) { installSheet(byId(d.install)); }
   else if ('installStore' in d) { installSheet(null); }
   else if ('hideBanner' in d) { state.hideBanner = true; save(); render(); }
@@ -518,6 +762,7 @@ function onScroll() {
 }
 addEventListener('scroll', onScroll, { passive: true });
 addEventListener('hashchange', () => { if (route().name === 'home') cameFromHome = false; closeSheet(); render(); });
+document.addEventListener('touchstart', () => {}, { passive: true }); // lets :active styles work on iOS
 
 // Pick up catalog changes when the store comes back to the foreground.
 document.addEventListener('visibilitychange', () => {
@@ -529,7 +774,6 @@ document.addEventListener('visibilitychange', () => {
 async function boot() {
   history.scrollRestoration = 'manual';
   const cached = (() => { try { return localStorage.getItem(CATALOG_KEY); } catch { return null; } })();
-  document.addEventListener('touchstart', () => {}, { passive: true }); // lets :active styles work on iOS
   if (cached && !catalog) { try { useCatalog(cached); render(); } catch { catalog = null; } }
   try {
     const changed = await fetchCatalog();
@@ -537,10 +781,11 @@ async function boot() {
   } catch (err) {
     if (!catalog) errorView(err);
   }
+  tidy().catch(() => {});
 }
 
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+if (canDownload) {
+  navigator.serviceWorker.register('sw.js').catch(err => console.warn('Side Door offline support unavailable', err));
 }
 
 boot();
