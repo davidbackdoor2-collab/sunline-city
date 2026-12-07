@@ -384,7 +384,7 @@ body.touch #prompt{bottom:auto;top:58%}
     <span><kbd>F</kbd></span><span>Enter or leave a vehicle</span>
     <span><kbd>Shift</kbd></span><span>Sprint</span>
     <span><kbd>Space</kbd></span><span>Jump, vault, climb / handbrake</span>
-    <span><kbd>Space</kbd> <kbd>Shift</kbd></span><span>Helicopter up / down</span>
+    <span><kbd>Space</kbd> <kbd>Shift</kbd></span><span>Helicopter or flying car up / down</span>
     <span><kbd>Click</kbd> <kbd>Right</kbd></span><span>Attack / aim</span>
     <span><kbd>Q</kbd> <kbd>1</kbd>–<kbd>8</kbd> <kbd>Tab</kbd></span><span>Switch weapon / wheel</span>
     <span><kbd>E</kbd> <kbd>G</kbd></span><span>Shop, talk / throw grenade</span>
@@ -2248,7 +2248,7 @@ function syncVehicle(v, dt) {
   for (let k = 0; k < nw; k++) {
     const wh = v.m.wheels[k];
     if (k < front) wh.piv.rotation.y = -v.steerA * 0.5;
-    wh.w.rotation.set(v.spin, 0, Math.PI / 2);
+    if (v.flying) wh.w.rotation.set(0, 0, 0); else wh.w.rotation.set(v.spin, 0, Math.PI / 2); // wheels fold flat into hover pads
   }
   if (v.m.rotor) { v.m.rotor.rotation.y = v.rotorAng || 0; v.m.trotor.rotation.x = (v.rotorAng || 0) * 1.4; }
 }
@@ -2277,7 +2277,7 @@ const _q = [];
 function stepVehicle(v, dt) {
   const t = v.t;
   if (v.frozen) { v.vx = v.vz = v.vf = 0; syncVehicle(v, 0); return; }
-  if (t.heli) { stepHeli(v, dt); return; }
+  if (t.heli || v.flying) { stepHeli(v, dt); return; }
   if (t.ski) { stepJetski(v, dt); return; }
   let fx = Math.sin(v.h), fz = Math.cos(v.h);
   let vf = v.vx * fx + v.vz * fz, vl = v.vx * -fz + v.vz * fx;
@@ -2906,6 +2906,7 @@ Object.assign(VT, {
   sportbike: { name: 'Rakeline 600', L: 2.1, W: 0.8, H: 1.25, acc: 20, top: 54, grip: 13, steer: 0.45, mass: 0.45, hp: 480, body: 'bike', bike: true, colors: [0xff3b1f, 0x151515, 0x2a6cff, 0xffd400, 0x19d3a2, 0xf4f4f4] },
   dirtbike: { name: 'Dune Scrambler', L: 2.05, W: 0.8, H: 1.3, acc: 21, top: 45, grip: 11, steer: 0.5, mass: 0.4, hp: 420, body: 'dirt', bike: true, colors: [0xff8c1a, 0x3cc43c, 0x2a6cff, 0xe02e4a] },
   jetski: { name: 'Skimmer JX', L: 3.0, W: 1.15, H: 1.0, acc: 15, top: 30, grip: 2.4, steer: 1.9, mass: 0.5, hp: 600, body: 'ski', ski: true, colors: [0xff5b3a, 0x19d3a2, 0xffd23f, 0x2f7bff, 0xf4f4f4] },
+  skycar: { name: 'Cirrus Hover', L: 4.5, W: 2.0, H: 1.2, acc: 24, top: 60, grip: 11, steer: 0.58, mass: 1.0, hp: 650, body: 'sports', fly: true, colors: [0x19d3a2, 0xf4f4f4, 0x8a5cff, 0x101418] },
   heli: { name: 'Kittiwake H2', L: 10.6, W: 2.6, H: 3.2, acc: 0, top: 52, grip: 0, steer: 0, mass: 2.6, hp: 1100, body: 'heli', heli: true, colors: [0xff5b3a, 0x2f7bff, 0x19d3a2, 0xf4f4f4] }
 });
 TRAFFIC_MIX.push('sportbike', 'dirtbike');
@@ -3009,7 +3010,7 @@ function ejectRider(v) {
 function heliFloor(x, z, y) { const g = heightAt(x, z), f = floorAt(x, z, y); return g < -0.9 && f === g ? WATER_Y : f; }
 function stepHeli(v, dt) {
   const t = v.t, pilot = v.driver === 'player' && !v.wreck && !(v.fire > 0) && !v.sink;
-  v.rotor = clamp((v.rotor || 0) + (pilot ? dt / 2.2 : -dt / 5), 0, 1);
+  v.rotor = t.fly ? (pilot ? 1 : 0) : clamp((v.rotor || 0) + (pilot ? dt / 2.2 : -dt / 5), 0, 1);
   v.rotorAng = (v.rotorAng || 0) + v.rotor * 38 * dt;
   const fl0 = heliFloor(v.x, v.z, v.y + 0.6), onGround = v.y <= fl0 + 0.05;
   const power = pilot && v.rotor > 0.8;
@@ -3038,12 +3039,14 @@ function stepHeli(v, dt) {
     v.y = fl; if (v.vy < 0) v.vy = 0;
   }
   const air = v.y > fl + 0.1;
+  // a flying car that touches down on the street (not a roof or the sea) is a car again
+  if (t.fly && !air && fl - heightAt(v.x, v.z) < 0.3 && (!pilot || (v.lift || 0) <= 0)) { v.flying = false; v.vy = 0; }
   const tp = air && power ? clamp((v.fwd || 0) * 0.26 + (((v.fwd || 0) * t.top - vf) / t.top) * 0.15, -0.3, 0.35) : 0;
   v.pitch = lerp(v.pitch, tp, Math.min(1, dt * 3));
   v.roll = lerp(v.roll, air ? clamp(-(v.yawRate || 0) * 0.2 * Math.min(1, Math.abs(vf) / 15 + 0.3), -0.4, 0.4) : 0, Math.min(1, dt * 3));
   if (heightAt(v.x, v.z) < -0.9 && v.y <= WATER_Y + 0.05) {
     v.sink += dt; v.vx *= Math.exp(-2 * dt); v.vz *= Math.exp(-2 * dt); v.y = WATER_Y - Math.min(2.5, v.sink * 0.6);
-    if (v.sink > 3 && !v.wreck) { v.wreck = true; v.m.lm.visible = false; if (player.vehicle === v) { exitVehicle(true); notify('The helicopter went into the sea. Swim for it.'); } }
+    if (v.sink > 3 && !v.wreck) { v.wreck = true; v.m.lm.visible = false; if (player.vehicle === v) { exitVehicle(true); notify((t.fly ? 'The car' : 'The helicopter') + ' went into the sea. Swim for it.'); } }
   }
   if (v.fire > 0) { v.fire -= dt; if (Math.random() < 0.7) FX.fire(v.x, v.y + 2, v.z); if (v.fire <= 0) explodeVehicle(v); }
   else if (!v.wreck && v.hp < t.hp * 0.3 && Math.random() < 0.3) FX.smoke(v.x, v.y + 2.6, v.z, 0.7);
@@ -3601,7 +3604,7 @@ function newTrafficAI(i, j, h) {
 }
 
 // ---------- spawning ----------
-const PARKED_MIX = ['compact', 'compact', 'sedan', 'sedan', 'sedan', 'pickup', 'van', 'sports', 'taxi', 'sportbike', 'dirtbike', 'suv', 'suv', 'muscle'];
+const PARKED_MIX = ['compact', 'compact', 'sedan', 'sedan', 'sedan', 'pickup', 'van', 'sports', 'taxi', 'sportbike', 'dirtbike', 'suv', 'suv', 'muscle', 'skycar'];
 const spawnState = { t: 0 };
 function trySpawnTraffic(px, pz) {
   const i = clamp(Math.round(px / P) + randi(-2, 2), 0, N), j = clamp(Math.round(pz / P) + randi(-2, 2), 0, NZ);
@@ -4795,6 +4798,7 @@ function enterVehicle(v) {
   v.fallen = false;
   player.pk = null;
   if (v.t.bike || v.t.ski) mountPlayer(v);
+  if (v.t.fly && !GAME.flyHint) { GAME.flyHint = true; notify(TOUCH_UI ? 'This car flies. Hold FLY to lift off, then UP/DOWN and the pad. Land to drive again.' : 'This car flies. Hold <kbd>Space</kbd> to lift off, <kbd>W</kbd>/<kbd>S</kbd> fly, <kbd>Shift</kbd> descends. Land to drive again.', 8); }
   if (v.t.heli && !GAME.heliHint) { GAME.heliHint = true; notify(TOUCH_UI ? 'Hold UP to take off. The pad flies and turns; DOWN descends.' : 'Hold <kbd>Space</kbd> to take off. <kbd>W</kbd>/<kbd>S</kbd> fly, <kbd>A</kbd>/<kbd>D</kbd> turn, <kbd>Shift</kbd> descends.', 8); }
   cam.ly = angDiff(v.h, cam.yaw); cam.lp = 0; cam.idle = 0.6;
   sfx.door(v.x, v.z);
@@ -4831,7 +4835,7 @@ function exitVehicle(force) {
   if (v.cop) v.siren = false;
   player.vehicle = null; player.m.g.visible = true;
   if (v.t.bike || v.t.ski) { dismountPlayer(); if (v.t.bike && sp > 3) v.fallen = true; }
-  if (v.t.heli && player.y - floorAt(player.x, player.z, player.y) > 10) startPara();
+  if ((v.t.heli || v.flying) && player.y - floorAt(player.x, player.z, player.y) > 10) startPara();
   cam.yaw = v.h + cam.ly; cam.pitch = 0.2;
   if (sp > 10 && !force && !v.t.heli && !v.t.ski) { damagePlayer(Math.min(25, sp * 0.8), 'bail'); knockPlayer(v.vx * 0.6, 2, v.vz * 0.6); }
   sfx.door(v.x, v.z);
@@ -4840,7 +4844,8 @@ function exitVehicle(force) {
   missionEvent('exit', v);
 }
 function driveInput(v, inp, dt) {
-  if (v.t.heli) {
+  if (v.t.fly && !v.flying && !v.wreck && (keys.Space || touch.jump || PAD.jump)) { v.flying = true; v.vy = Math.max(v.vy || 0, 3); }
+  if (v.t.heli || v.flying) {
     const up = keys.Space || touch.gas || touch.jump || PAD.rt > 0.3 || PAD.jump, dn = keys.ShiftLeft || keys.ShiftRight || keys.ControlLeft || touch.brake || PAD.lt > 0.3;
     v.lift = (up ? 1 : 0) - (dn ? 1 : 0);
     v.fwd = clamp(((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0) + touch.my + (PAD.sy || 0), -1, 1);
@@ -5001,7 +5006,7 @@ function updateCamera(dt) {
     if (cam.idle > 1.2) { cam.ly *= Math.exp(-2.4 * dt); cam.lp *= Math.exp(-2.4 * dt); }
     cam.yaw += angDiff(cam.yaw, v.h + cam.ly) * Math.min(1, dt * (3.5 + Math.abs(v.vf) * 0.06));
     tx = v.x; ty = v.y + v.t.H * 0.75 + 0.8; tz = v.z;
-    dist = (5 + v.t.L * 0.6) * cam.zoom; pitch = 0.17 + cam.lp + (v.t.heli ? 0.1 : 0);
+    dist = (5 + v.t.L * 0.6) * cam.zoom; pitch = 0.17 + cam.lp + (v.t.heli || v.flying ? 0.1 : 0);
     cam.fov = lerp(cam.fov, 62 + Math.min(Math.abs(v.vf) / 55, 1) * 15, Math.min(1, dt * 2));
     lx = Math.sin(v.h) * 2; lz = Math.cos(v.h) * 2;
   } else {
@@ -5024,7 +5029,7 @@ function updateCamera(dt) {
   camera.position.set(cx, cy, cz);
   camera.lookAt(tx + lx, ty, tz + lz);
   camera.updateMatrixWorld();
-  const nearW = player.vehicle && player.vehicle.t.heli ? clamp((cy - gh - 8) * 0.012, 0.25, 1.2) : 0.25;
+  const nearW = player.vehicle && (player.vehicle.t.heli || player.vehicle.flying) ? clamp((cy - gh - 8) * 0.012, 0.25, 1.2) : 0.25;
   if (Math.abs(camera.fov - cam.fov) > 0.05 || Math.abs(camera.near - nearW) > 0.02) { camera.fov = cam.fov; camera.near = nearW; camera.updateProjectionMatrix(); }
 }
 
@@ -5925,7 +5930,7 @@ function updateMissions(dt) {
       if (gem) { gem.rotation.y += dt * 2.2; gem.position.y = 20.2 + Math.sin(GAME.time * 2.4) * 0.5; }
       // arriving starts the job: walk into the ring, or pull up next to it in any vehicle (slowly, and on the ground)
       const v = player.vehicle, t = v || player, dd = d2(t.x, t.z, m.at[0], m.at[1]);
-      const here = v ? dd < 9.5 * 9.5 && Math.hypot(v.vx || 0, v.vz || 0) < 4.5 && (!v.t.heli || v.y - heightAt(v.x, v.z) < 3) : dd < 4.6 * 4.6;
+      const here = v ? dd < 9.5 * 9.5 && Math.hypot(v.vx || 0, v.vz || 0) < 4.5 && (!(v.t.heli || v.flying) || v.y - heightAt(v.x, v.z) < 3) : dd < 4.6 * 4.6;
       if (here) {
         if (police.heat > 0) hud.prompt('Lose the cops before meeting ' + contactOf(m.who).name + '.');
         else { if (v) exitVehicle(true); startMission(m); }
@@ -6369,7 +6374,8 @@ const hud = (() => {
     const v = player.vehicle;
     if (v) {
       set('spd', String(Math.round(Math.abs(v.vf) * 2.237))); $('vhp').firstChild.style.width = Math.max(0, v.hp / v.t.hp * 100) + '%';
-      if (v.t.heli) set('vname', `${v.t.name} · ${Math.max(0, Math.round((v.y - Math.max(heightAt(v.x, v.z), WATER_Y)) * 3.28))} ft`);
+      if (v.t.heli || v.flying) set('vname', `${v.t.name} · ${Math.max(0, Math.round((v.y - Math.max(heightAt(v.x, v.z), WATER_Y)) * 3.28))} ft`);
+      else if (v.t.fly) set('vname', v.t.name);
     }
     set('radio', v ? radio.label() : '');
     // timers
@@ -6408,7 +6414,8 @@ const hud = (() => {
     show('tb-retry', TOUCH_UI && retryOpen());
     if (TOUCH_UI) {
       document.body.classList.toggle('incar', !!v);
-      const heli = !!(v && v.t.heli);
+      const heli = !!(v && (v.t.heli || v.flying));
+      set('tb-drift', v && v.t.fly ? 'FLY' : 'DRIFT');
       document.body.classList.toggle('inheli', heli);
       document.body.classList.toggle('inski', !!(v && v.t.ski));
       set('tb-gas', heli ? 'UP' : 'GAS'); set('tb-brake', heli ? 'DOWN' : 'BRAKE');
