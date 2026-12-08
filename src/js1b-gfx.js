@@ -1,0 +1,377 @@
+// ---------- graphics: HDR pipeline, bloom, grading, reflections, water, detail ----------
+const LEVELS = ['low', 'medium', 'high', 'ultra'];
+const HDR_OK = renderer.capabilities.isWebGL2 || !!renderer.extensions.get('OES_texture_half_float');
+const GFX = { level: 'high', post: false, bloomOn: false, rt: null, fsq: null, finalU: null, bloom: null, envRT: null, envOn: false, lastEnvH: -99, lastEnvT: 0, shadowExt: 85, fpsT: 0, fpsN: 0, lockUp: false, autoLevel: null, lastT: performance.now() };
+
+// tileable detail noise: R = fine grain, G = large blotches (dirt, wear, sun-bleaching)
+const DETAIL_TEX = (() => {
+  const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d'), img = g.createImageData(S, S);
+  const lattice = (p, seed) => { const a = new Float32Array(p * p); let s = seed; for (let i = 0; i < a.length; i++) { s = s * 16807 % 2147483647; a[i] = s / 2147483647; } return a; };
+  const sample = (lat, p, x, y) => {
+    const fx = x / S * p, fy = y / S * p, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty), at = (i, j) => lat[(j % p) * p + (i % p)];
+    return lerp(lerp(at(ix, iy), at(ix + 1, iy), sx), lerp(at(ix, iy + 1), at(ix + 1, iy + 1), sx), sy);
+  };
+  const fine = [[8, 0.36, 11], [16, 0.26, 23], [32, 0.18, 37], [64, 0.12, 53], [128, 0.08, 71]].map(([p, w, s]) => [p, w, lattice(p, s)]);
+  const big = [[4, 0.6, 91], [8, 0.4, 97]].map(([p, w, s]) => [p, w, lattice(p, s)]);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let r = 0, gg = 0;
+    for (const [p, w, l] of fine) r += w * sample(l, p, x, y);
+    for (const [p, w, l] of big) gg += w * sample(l, p, x, y);
+    r += (Math.random() - 0.5) * 0.08;
+    const i = (y * S + x) * 4; img.data[i] = clamp(r, 0, 1) * 255; img.data[i + 1] = clamp(gg, 0, 1) * 255; img.data[i + 2] = 0; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+})();
+// world-space (triplanar) grime, wear and roughness variation for big merged meshes
+function addDetail(mat, amt) {
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.detailMap = { value: DETAIL_TEX }; sh.uniforms.detailAmt = { value: amt };
+    sh.uniforms.wetAmt = WET_U.wet; sh.uniforms.rainAmt = WET_U.rain; sh.uniforms.rainT = WET_U.rt; sh.uniforms.wetNight = WET_U.night;
+    sh.vertexShader = 'varying vec3 vWP;\nvarying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n  vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vWN = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = 'uniform sampler2D detailMap;\nuniform float detailAmt;\nuniform float wetAmt;\nuniform float rainAmt;\nuniform float rainT;\nuniform float wetNight;\nvarying vec3 vWP;\nvarying vec3 vWN;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  vec3 bwt = pow(abs(vWN), vec3(4.0)); bwt /= (bwt.x + bwt.y + bwt.z + 1e-5);
+  float dA = texture2D(detailMap, vWP.zy * 0.12).r * bwt.x + texture2D(detailMap, vWP.xz * 0.12).r * bwt.y + texture2D(detailMap, vWP.xy * 0.12).r * bwt.z;
+  float dB = texture2D(detailMap, vWP.xz * 0.011 + vWP.y * 0.004).g;
+  diffuseColor.rgb *= mix(1.0, (0.76 + 0.48 * dA) * (0.86 + 0.28 * dB), detailAmt);
+  float wetK = 0.0, pudK = 0.0;
+  if (wetAmt > 0.001) {
+    float up = smoothstep(0.75, 0.97, vWN.y);
+    float pz = texture2D(detailMap, vWP.xz * 0.045).g + (dA - 0.5) * 0.18;
+    wetK = wetAmt * mix(0.3, 1.0, up);
+    pudK = smoothstep(0.58, 0.66, pz) * up * smoothstep(0.3, 0.85, wetAmt);
+    diffuseColor.rgb *= mix(1.0, 0.52, wetK) * mix(1.0, 0.45, pudK);
+  }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.75 + 0.5 * dA, detailAmt), 0.04, 1.0);\n  roughnessFactor = mix(mix(roughnessFactor, 0.3, wetK * 0.8), 0.035, pudK);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  if (pudK > 0.01 && rainAmt > 0.01) {
+    vec2 cp = vWP.xz * 1.7, ci = floor(cp), cf = fract(cp) - 0.5;
+    float hh = fract(sin(dot(ci, vec2(12.9898, 78.233))) * 43758.5453);
+    float ph = fract(rainT * 1.3 + hh);
+    vec2 o2 = vec2(hh - 0.5, fract(hh * 7.13) - 0.5) * 0.4, dv = cf - o2; float dd = length(dv);
+    float rg = sin((dd - ph * 0.45) * 55.0) * (1.0 - ph) * (1.0 - smoothstep(ph * 0.45, ph * 0.45 + 0.08, dd)) * step(ph * 0.45 - 0.12, dd);
+    vec2 rip = dv / max(dd, 1e-3) * rg;
+    normal = normalize(normal + (viewMatrix * vec4(rip.x, 0.0, rip.y, 0.0)).xyz * 0.32 * rainAmt * pudK);
+  }`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+  #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+    radiance *= (1.0 + pudK * 1.1 + wetK * 0.5) * mix(1.0, 0.55, pudK * (1.0 - wetNight));
+  #endif`);
+  };
+  mat.customProgramCacheKey = () => 'detail' + amt;
+  return mat;
+}
+
+// ocean: travelling waves, sky reflection with Fresnel, HDR sun glints, turquoise shallows, surf foam
+const WATER_U = {
+  time: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunC: { value: new THREE.Color() }, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() },
+  night: { value: 0 }, fogC: { value: new THREE.Color() }, fogNear: { value: 170 }, fogFar: { value: 820 }, shore: { value: SHORE + 11.5 }, cityZ: { value: CITYZ },
+  rain: { value: 0 }, overcast: { value: 0 }
+};
+function makeWaterMat() {
+  return new THREE.ShaderMaterial({
+    uniforms: WATER_U, fog: false,
+    vertexShader: 'varying vec3 vW; varying float vFD; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vFD = -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `
+uniform float time; uniform vec3 sunDir; uniform vec3 sunC; uniform vec3 top; uniform vec3 hor; uniform float night;
+uniform vec3 fogC; uniform float fogNear; uniform float fogFar; uniform float shore; uniform float cityZ; uniform float rain; uniform float overcast;
+varying vec3 vW; varying float vFD;
+float hsh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float nse(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }
+void main(){
+  if (vW.x > -19.0 && vW.x < ${(SHORE - 1).toFixed(1)} && vW.z > -19.0 && vW.z < cityZ + 19.0) discard;
+  if (vW.x > ${(BASE.x0 + 1).toFixed(1)} && vW.x < ${(BASE.x1 - 1).toFixed(1)} && vW.z > ${(BASE.z0 + 1).toFixed(1)} && vW.z < ${(BASE.z1 - 1).toFixed(1)}) discard;
+  vec2 p = vW.xz; float t = time;
+  vec2 g = vec2(0.0);
+  g += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 0.21 + t * 1.1) * 0.063;
+  g += vec2(-0.4, 0.92) * cos(dot(p, vec2(-0.4, 0.92)) * 0.37 + t * 1.5) * 0.059;
+  g += vec2(0.95, -0.31) * cos(dot(p, vec2(0.95, -0.31)) * 0.63 + t * 2.1) * 0.05;
+  g += vec2(-0.71, -0.71) * cos(dot(p, vec2(-0.71, -0.71)) * 1.13 + t * 2.7) * 0.04;
+  vec2 q = p * 0.9 + vec2(t * 0.3, t * 0.2); float e = 0.15, n0 = nse(q);
+  g += vec2(nse(q + vec2(e, 0.0)) - n0, nse(q + vec2(0.0, e)) - n0) / e * 0.07;
+  if (rain > 0.01) { vec2 rq = p * 3.1; g += (vec2(nse(rq + vec2(t * 5.0, 0.0)), nse(rq * 1.07 - vec2(0.0, t * 5.0))) - 0.5) * 0.22 * rain; }
+  float fade = 1.0 - smoothstep(150.0, 700.0, vFD); g *= 0.35 + 0.65 * fade;
+  vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+  vec3 V = normalize(cameraPosition - vW);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
+  vec3 R = reflect(-V, n); R.y = abs(R.y);
+  vec3 skyR = mix(hor, top, smoothstep(0.0, 0.45, R.y));
+  skyR = mix(skyR, vec3(dot(skyR, vec3(0.3, 0.59, 0.11))) * 0.82, overcast * 0.8);
+  vec3 sd = normalize(sunDir); float s = max(dot(R, sd), 0.0);
+  vec3 spec = sunC * (pow(s, 700.0) * 16.0 + pow(s, 60.0) * 0.3) * (1.0 - night * 0.8) * (1.0 - overcast * 0.92);
+  float dx = max(max(-22.0 - vW.x, vW.x - shore), max(-22.0 - vW.z, vW.z - (cityZ + 22.0)));
+  float east = step(shore - 1.0, vW.x) * step(-22.0, vW.z) * step(vW.z, cityZ + 22.0);
+  float shallow = (1.0 - smoothstep(0.0, mix(30.0, 70.0, east), dx)) * mix(0.5, 1.0, east);
+  vec3 body = mix(vec3(0.03, 0.2, 0.36), vec3(0.08, 0.6, 0.64), shallow) * (1.0 - night * 0.82);
+  vec3 col = mix(body, skyR, fres) + spec;
+  float fn = nse(p * 0.35 + vec2(t * 0.25, -t * 0.1));
+  float wob = sin(vW.z * 0.07 + vW.x * 0.05 + t * 0.9) * 1.2 * east;
+  float foam = (1.0 - smoothstep(0.0, mix(2.0, 5.0, east) + fn * 2.0, abs(dx + wob))) * (0.55 + 0.45 * fn);
+  foam += (1.0 - smoothstep(0.0, 1.0, abs(dx - 9.0 - sin(t * 0.7 + vW.z * 0.03) * 3.0))) * east * smoothstep(0.55, 0.8, fn) * 0.6;
+  col = mix(col, vec3(0.95, 0.97, 1.0) * (1.0 - night * 0.75), clamp(foam, 0.0, 1.0) * 0.85);
+  gl_FragColor = vec4(mix(col, fogC, smoothstep(fogNear, fogFar, vFD)), 1.0);
+}`
+  });
+}
+
+const ENV_MATS = []; // PBR materials whose sky reflections dim at night
+function envMat(m, k) { m.userData.env = k; m.envMapIntensity = k; ENV_MATS.push(m); return m; }
+// headlight beams (visible at night), shared by every car
+const BEAM_GEO = (() => { const g = new THREE.ConeGeometry(1.4, 13, 18, 1, true); g.translate(0, -6.5, 0); g.rotateX(-Math.PI / 2); return g; })();
+const BEAM_MAT = new THREE.ShaderMaterial({
+  uniforms: { op: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+  vertexShader: 'varying float vL; void main(){ vL = clamp(position.z / 13.0, 0.0, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform float op; varying float vL; void main(){ float a = pow(1.0 - vL, 1.7) * op; gl_FragColor = vec4(vec3(1.0, 0.92, 0.74) * a, 1.0); }'
+});
+BEAM_MAT.visible = false;
+
+// sky reflections for every PBR material: the sky dome rendered into a prefiltered cube map
+const envScene = new THREE.Scene();
+const envGround = new THREE.Mesh(new THREE.CircleGeometry(48, 24), new THREE.MeshBasicMaterial({ color: 0x555a60 }));
+envGround.rotation.x = -Math.PI / 2; envGround.position.y = -4;
+envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), sky.material), envGround);
+const pmrem = new THREE.PMREMGenerator(renderer);
+function refreshEnv() {
+  envGround.material.color.copy(scene.fog.color).multiplyScalar(0.45);
+  const old = GFX.envRT;
+  GFX.envRT = pmrem.fromScene(envScene, 0.02);
+  scene.environment = GFX.envOn ? GFX.envRT.texture : null;
+  if (old) old.dispose();
+  GFX.lastEnvH = world.hour; GFX.lastEnvT = performance.now();
+}
+
+// final pass: tone mapping, FXAA, sun rays, speed blur, grading, vignette, grain
+const FINAL_FS = `
+uniform sampler2D tDiffuse; uniform vec2 res; uniform float exposure; uniform float sat; uniform float contrast; uniform vec3 tint;
+uniform float vignette; uniform float grain; uniform float time; uniform float speedBlur; uniform float rays; uniform vec2 sunUV; uniform float fxaaOn;
+uniform vec3 camPos; uniform mat4 viewProj; uniform float ssrN; uniform float wet;
+uniform sampler2D tDepth; uniform float aoN; uniform float haze; uniform float camNear; uniform float camFar; uniform float projY; uniform vec2 tanH; uniform mat3 camRot; uniform vec3 sunW; uniform vec3 sunCol;
+varying vec2 vUv;
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 tm(vec2 uv){ return aces(texture2D(tDiffuse, uv).rgb * exposure); }
+float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+float lin(vec2 p){ return camNear * camFar / (camFar - texture2D(tDepth, p).x * (camFar - camNear)); } // distance along the view axis
+void main(){
+  vec2 rcp = 1.0 / res, uv = vUv;
+  vec3 cM = tm(uv), col = cM;
+  if (fxaaOn > 0.5) {
+    vec3 cNW = tm(uv + vec2(-1.0, -1.0) * rcp), cNE = tm(uv + vec2(1.0, -1.0) * rcp), cSW = tm(uv + vec2(-1.0, 1.0) * rcp), cSE = tm(uv + vec2(1.0, 1.0) * rcp);
+    float lNW = lum(cNW), lNE = lum(cNE), lSW = lum(cSW), lSE = lum(cSE), lM = lum(cM);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+    float rmin = 1.0 / (min(abs(dir.x), abs(dir.y)) + red);
+    dir = clamp(dir * rmin, vec2(-8.0), vec2(8.0)) * rcp;
+    vec3 a = 0.5 * (tm(uv + dir * (1.0 / 3.0 - 0.5)) + tm(uv + dir * (2.0 / 3.0 - 0.5)));
+    vec3 b = a * 0.5 + 0.25 * (tm(uv - dir * 0.5) + tm(uv + dir * 0.5));
+    float lB = lum(b);
+    col = (lB < lMin || lB > lMax) ? a : b;
+  }
+  if (aoN > 0.5 || haze > 0.001 || ssrN > 0.5) {
+    float L = lin(uv);
+    if (L < camFar * 0.95) {
+      // reflections on flat ground (streets, plazas, roofs): march the mirrored view ray against the depth buffer
+      if (ssrN > 0.5) {
+        vec3 P = camPos + camRot * vec3((uv * 2.0 - 1.0) * tanH, -1.0) * L;
+        vec2 ox = vec2(2.0 * rcp.x, 0.0), oy = vec2(0.0, 2.0 * rcp.y);
+        vec3 Px = camPos + camRot * vec3(((uv + ox) * 2.0 - 1.0) * tanH, -1.0) * lin(uv + ox);
+        vec3 Py = camPos + camRot * vec3(((uv + oy) * 2.0 - 1.0) * tanH, -1.0) * lin(uv + oy);
+        float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+        float gnd = smoothstep(0.965, 0.995, abs(normalize(cross(Px - P, Py - P)).y)) * step(-0.2, P.y) * smoothstep(0.22, 0.06, sat); // not grass, sand or water
+        if (gnd > 0.01) {
+          vec3 V = normalize(P - camPos), R = vec3(V.x, -V.y, V.z);
+          float t = 0.25 + L * 0.015, g = pow(90.0 / t, 1.0 / ssrN), hit = 0.0, dt = 0.0;
+          for (int i = 0; i < 24; i++) {
+            if (float(i) >= ssrN) break;
+            dt = t * (g - 1.0); t += dt;
+            vec4 q = viewProj * vec4(P + R * t, 1.0);
+            if (q.w < camNear) break;
+            vec2 s = q.xy / q.w * 0.5 + 0.5;
+            if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) break;
+            float dd = q.w - lin(s);
+            if (dd > 0.0 && dd < dt + 0.3) { hit = 1.0; break; }
+          }
+          if (hit > 0.5) {
+            float a = t - dt, b = t;
+            for (int k = 0; k < 4; k++) { float m = 0.5 * (a + b); vec4 q = viewProj * vec4(P + R * m, 1.0); if (q.w - lin(q.xy / q.w * 0.5 + 0.5) > 0.0) b = m; else a = m; }
+            vec4 q = viewProj * vec4(P + R * b, 1.0); vec2 s = q.xy / q.w * 0.5 + 0.5;
+            vec2 ef = smoothstep(0.0, 0.08, s) * smoothstep(1.0, 0.92, s);
+            float fres = 0.04 + 0.96 * pow(1.0 - abs(V.y), 5.0);
+            vec2 bl = vec2(0.0, 0.012 * (1.0 - wet)); // dry asphalt blurs the reflection, rain makes it sharp
+            vec3 rc = (2.0 * tm(s) + tm(s + bl) + tm(s - bl)) * 0.25;
+            col = mix(col, rc, clamp(gnd * ef.x * ef.y * fres * (0.2 + wet * 0.9) * smoothstep(260.0, 60.0, L), 0.0, 0.85));
+          }
+        }
+      }
+      // contact shadows: compare inverse depth of opposite neighbours. Flat surfaces cancel out at any angle,
+      // inside corners (wall meets ground, under cars, around people) come out darker
+      if (aoN > 0.5) {
+        float r = clamp(0.3 * projY * res.y / L, 3.0, 36.0), ic = 1.0 / L, occ = 0.0;
+        for (int i = 0; i < 6; i++) {
+          if (float(i) >= aoN) break;
+          float a = float(i) * 0.5236 + 0.2, s = r * (mod(float(i), 2.0) < 0.5 ? 1.0 : 0.55);
+          vec2 o = vec2(cos(a), sin(a)) * s * rcp;
+          float i1 = 1.0 / lin(uv + o), i2 = 1.0 / lin(uv - o);
+          float crease = 0.5 * (i1 + i2) / ic - 1.0;
+          occ += clamp(crease * 6.0, 0.0, 1.0) * step(L - 1.0 / max(i1, i2), 0.5 + L * 0.12); // ignore things well in front (no halos)
+        }
+        col *= 1.0 - 0.7 * occ / aoN * smoothstep(420.0, 90.0, L) * smoothstep(7.0, 12.0, L); // not right under the camera: halos round the player's legs
+      }
+      // sun haze: distant things toward a low sun glow warm
+      vec3 vd = normalize(camRot * vec3((uv * 2.0 - 1.0) * tanH, -1.0));
+      col += sunCol * pow(max(dot(vd, sunW), 0.0), 5.0) * (1.0 - exp(-L / 120.0)) * haze;
+    }
+  }
+  if (speedBlur > 0.0005) {
+    vec2 d = uv - 0.5; vec3 acc = col;
+    for (int i = 1; i <= 6; i++) acc += tm(uv - d * speedBlur * float(i) / 6.0);
+    col = mix(col, acc / 7.0, smoothstep(0.12, 0.55, length(d)));
+  }
+  if (rays > 0.001) {
+    vec2 d = (sunUV - uv) / 20.0, asp = vec2(res.x / res.y, 1.0), pp = uv;
+    float dec = 1.0; vec3 acc = vec3(0.0);
+    for (int i = 0; i < 20; i++) {
+      pp += d;
+      // only the sky around the sun casts rays (not tail lights or window glints), and nothing past the screen edge
+      float w = smoothstep(0.3, 0.05, length((pp - sunUV) * asp)) * step(0.0, pp.x) * step(pp.x, 1.0) * step(0.0, pp.y) * step(pp.y, 1.0);
+      acc += max(texture2D(tDiffuse, pp).rgb - 2.0, 0.0) * dec * w; dec *= 0.93;
+    }
+    col += aces(acc * 0.03 * rays) * vec3(1.0, 0.9, 0.75);
+    // lens flare: ghosts along the line through the screen centre and a horizontal streak, only while the sun itself is in view
+    float vis = 0.2 * (step(camFar * 0.9, lin(sunUV)) + step(camFar * 0.9, lin(sunUV + vec2(0.012, 0.0))) + step(camFar * 0.9, lin(sunUV - vec2(0.012, 0.0))) + step(camFar * 0.9, lin(sunUV + vec2(0.0, 0.02))) + step(camFar * 0.9, lin(sunUV - vec2(0.0, 0.02))));
+    vis *= step(0.0, sunUV.x) * step(sunUV.x, 1.0) * step(0.0, sunUV.y) * step(sunUV.y, 1.0);
+    if (vis > 0.0) {
+      vec2 sc = sunUV - 0.5, asp2 = vec2(res.x / res.y, 1.0), d = (uv - sunUV) * asp2;
+      vec3 fl = vec3(1.0, 0.62, 0.3) * 0.22 * smoothstep(0.07, 0.0, length((uv - 0.5 + sc * 0.6) * asp2));
+      fl += vec3(0.45, 1.0, 0.6) * 0.14 * smoothstep(0.035, 0.0, length((uv - 0.5 + sc * 1.15) * asp2));
+      float rr = length((uv - 0.5 + sc * 1.7) * asp2);
+      fl += vec3(0.5, 0.65, 1.0) * 0.16 * smoothstep(0.13, 0.115, rr) * smoothstep(0.09, 0.11, rr);
+      fl += vec3(1.0, 0.82, 0.55) * 0.1 * smoothstep(0.1, 0.0, length((uv - 0.5 - sc * 0.3) * asp2));
+      fl += vec3(1.0, 0.75, 0.5) * 0.3 * exp(-abs(d.y) * 150.0) * exp(-abs(d.x) * 2.5);
+      col += fl * rays * vis;
+    }
+  }
+  col = (col - 0.5) * contrast + 0.5;
+  col = mix(vec3(lum(col)), col, sat) * tint;
+  vec2 vc = (uv - 0.5) * vec2(res.x / res.y, 1.0);
+  col *= mix(1.0 - vignette, 1.0, smoothstep(0.95, 0.3, length(vc)));
+  col += (fract(sin(dot(uv * res + fract(time) * 91.7, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * grain;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+function createPost() {
+  if (!THREE.FullScreenQuad) return false;
+  GFX.rt = new THREE.WebGLRenderTarget(4, 4, { type: HDR_OK ? THREE.HalfFloatType : THREE.UnsignedByteType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: true });
+  // depth (24-bit, with stencil) kept as a texture for contact shadows and haze
+  if (renderer.capabilities.isWebGL2 || renderer.extensions.get('WEBGL_depth_texture')) { GFX.rt.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedInt248Type); GFX.rt.depthTexture.format = THREE.DepthStencilFormat; }
+  GFX.finalU = {
+    camPos: { value: new THREE.Vector3() }, viewProj: { value: new THREE.Matrix4() }, ssrN: { value: 0 }, wet: { value: 0 },
+    tDepth: { value: GFX.rt.depthTexture || null }, aoN: { value: 0 }, haze: { value: 0 }, camNear: { value: 0.25 }, camFar: { value: 2300 }, projY: { value: 1 }, tanH: { value: new THREE.Vector2(1, 1) }, camRot: { value: new THREE.Matrix3() }, sunW: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() },
+    tDiffuse: { value: null }, res: { value: new THREE.Vector2(4, 4) }, exposure: { value: 1.2 }, sat: { value: 1.1 }, contrast: { value: 1.04 }, tint: { value: new THREE.Color(1, 1, 1) },
+    vignette: { value: 0.28 }, grain: { value: 0.022 }, time: { value: 0 }, speedBlur: { value: 0 }, rays: { value: 0 }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, fxaaOn: { value: 1 }
+  };
+  GFX.fsq = new THREE.FullScreenQuad(new THREE.ShaderMaterial({ uniforms: GFX.finalU, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: FINAL_FS }));
+  if (THREE.UnrealBloomPass) GFX.bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.6, 1.0);
+  return true;
+}
+function gfxResize() {
+  if (!GFX.rt) return;
+  const pr = renderer.getPixelRatio(), w = Math.max(4, Math.floor(innerWidth * pr)), h = Math.max(4, Math.floor(innerHeight * pr));
+  GFX.rt.setSize(w, h); GFX.finalU.res.value.set(w, h);
+  if (GFX.bloom) { const s = GFX.level === 'ultra' ? 1 : 0.6; GFX.bloom.setSize(Math.max(8, Math.floor(w * s)), Math.max(8, Math.floor(h * s))); }
+}
+addEventListener('resize', gfxResize);
+function applyGraphics(level) {
+  if (!LEVELS.includes(level)) level = 'high';
+  GFX.level = level;
+  const dpr = window.devicePixelRatio || 1;
+  renderer.setPixelRatio({ ultra: Math.min(dpr, 2), high: Math.min(dpr, 1.5), medium: Math.min(dpr, 1.25), low: 1 }[level]);
+  renderer.setSize(innerWidth, innerHeight);
+  const sm = { ultra: IS_TOUCH ? 2048 : 4096, high: 2048, medium: 1024, low: 0 }[level];
+  sun.castShadow = sm > 0;
+  if (sm && sun.shadow.mapSize.x !== sm) { sun.shadow.mapSize.set(sm, sm); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  const ext = GFX.shadowExt = { ultra: 75, high: 85, medium: 90, low: 90 }[level];
+  Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext }); sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias = 0.03;
+  const fog = { ultra: [260, 1300], high: [210, 1050], medium: [170, 820], low: [150, 650] }[level];
+  scene.fog.near = fog[0]; scene.fog.far = fog[1]; GFX.fogN = fog[0]; GFX.fogF = fog[1];
+  GFX.post = level !== 'low' && !!(GFX.rt || createPost());
+  GFX.bloomOn = GFX.post && !!GFX.bloom && (level === 'high' || level === 'ultra');
+  GFX.envOn = level !== 'low';
+  scene.environment = GFX.envOn && GFX.envRT ? GFX.envRT.texture : null;
+  GFX.lastEnvH = -99;
+  skyU.clouds.value = level === 'low' ? 0 : 1;
+  gfxResize();
+}
+function renderFrame() {
+  if (GFX.post && GFX.rt) {
+    renderer.setRenderTarget(GFX.rt); renderer.render(scene, camera);
+    if (GFX.bloomOn) GFX.bloom.render(renderer, null, GFX.rt, 0, false);
+    renderer.setRenderTarget(null);
+    GFX.finalU.tDiffuse.value = GFX.rt.texture;
+    GFX.fsq.render(renderer);
+  } else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
+}
+const _sv = new THREE.Vector3(), _white = new THREE.Color(1, 0.98, 0.95), _rainTint = new THREE.Color(0.93, 0.98, 1.06);
+function gfxFrame() {
+  const now = performance.now(), n = world.night, t = now * 0.001;
+  // sky, water and lights follow the time of day
+  skyU.time.value = t; skyU.night.value = n;
+  WATER_U.time.value = t; WATER_U.night.value = n; WATER_U.sunDir.value.copy(skyU.sunDir.value);
+  WATER_U.sunC.value.copy(skyU.sunC.value); WATER_U.top.value.copy(skyU.top.value); WATER_U.hor.value.copy(skyU.hor.value);
+  WATER_U.fogC.value.copy(scene.fog.color); WATER_U.fogNear.value = scene.fog.near; WATER_U.fogFar.value = scene.fog.far; WATER_U.overcast.value = WEATHER.cloud;
+  BEAM_MAT.uniforms.op.value = n * 0.085; BEAM_MAT.visible = n > 0.08;
+  // darker night air, and sky light on surfaces fades after sunset
+  if (n > 0) { scene.fog.color.multiplyScalar(lerp(1, 0.55, n)); renderer.setClearColor(scene.fog.color); }
+  for (const m of ENV_MATS) m.envMapIntensity = m.userData.env * lerp(1, 0.35, n);
+  if (GFX.envOn) {
+    hemi.intensity *= 0.55; amb.intensity *= 0.35; hemi.color.lerp(_white, 0.5); // shade stays a little cool, not navy
+    if (Math.abs(world.hour - GFX.lastEnvH) > 0.2 || now - GFX.lastEnvT > 8000) refreshEnv();
+  }
+  if (!GFX.post) return;
+  const golden = (1 - n) * (1 - smooth(0.08, 0.4, sunDir.y));
+  const U = GFX.finalU;
+  U.time.value = t;
+  U.exposure.value = lerp(1.0, 1.12, n) + golden * 0.06;
+  U.sat.value = 1.16 + golden * 0.06 - n * 0.08;
+  U.contrast.value = 1.13;
+  U.tint.value.setRGB(1 + golden * 0.06 - n * 0.06, 1 - n * 0.01, 1 - golden * 0.08 + n * 0.1);
+  U.vignette.value = lerp(0.26, 0.38, n);
+  const oc = WEATHER.cloud; U.sat.value *= 1 - 0.22 * oc; U.contrast.value -= 0.05 * oc; U.tint.value.lerp(_rainTint, oc * 0.45); U.exposure.value += oc * 0.12 * (1 - n) + WEATHER.flash * 0.8;
+  const v = typeof player !== 'undefined' ? player.vehicle : null;
+  U.speedBlur.value = v && !v.t.heli ? clamp((Math.abs(v.vf) - 24) / 40, 0, 1) * 0.022 : 0;
+  const dep = !!GFX.rt.depthTexture;
+  U.aoN.value = dep ? ({ ultra: 6, high: 4 }[GFX.level] || 0) : 0;
+  U.haze.value = dep ? (1 - n) * (1 - oc * 0.85) * (0.18 + golden * 0.32) : 0;
+  camera.updateMatrixWorld(); U.camRot.value.setFromMatrix4(camera.matrixWorld);
+  U.camNear.value = camera.near; U.camFar.value = camera.far; U.projY.value = camera.projectionMatrix.elements[5];
+  { const th = Math.tan(camera.fov * Math.PI / 360); U.tanH.value.set(th * camera.aspect, th); }
+  U.sunW.value.copy(skyU.sunDir.value); U.sunCol.value.copy(skyU.sunC.value);
+  U.ssrN.value = dep ? ({ ultra: 24, high: 14 }[GFX.level] || 0) : 0; U.wet.value = WEATHER.wet;
+  U.camPos.value.setFromMatrixPosition(camera.matrixWorld); U.viewProj.value.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
+  // sun rays when the sun is on screen
+  U.rays.value = 0;
+  if ((GFX.level === 'ultra' || GFX.level === 'high') && n < 0.9) {
+    _sv.copy(skyU.sunDir.value).multiplyScalar(800).add(camera.position).project(camera);
+    if (_sv.z < 1 && Math.abs(_sv.x) < 1.6 && Math.abs(_sv.y) < 1.6) {
+      U.sunUV.value.set(_sv.x * 0.5 + 0.5, _sv.y * 0.5 + 0.5);
+      U.rays.value = (1 - n) * (1 - WEATHER.cloud * 0.9) * (1 - smooth(0.7, 1.6, Math.max(Math.abs(_sv.x), Math.abs(_sv.y)))) * (GFX.level === 'ultra' ? 1 : 0.7);
+    }
+  }
+  if (GFX.bloomOn) { GFX.bloom.strength = lerp(0.28, 0.85, n) + WEATHER.wet * n * 0.25; GFX.bloom.threshold = lerp(1.35, 0.78, n) + golden * 0.25 - WEATHER.wet * n * 0.12; GFX.bloom.radius = 0.55 + WEATHER.rain * 0.15; }
+}
+// Auto: start at High (Medium on touch screens), drop a level if the frame rate sags, step up to Ultra if there's headroom
+function gfxAuto(dt) {
+  if (typeof settings === 'undefined' || settings.graphics !== 'auto' || GAME.state === 'paused') return;
+  GFX.fpsT += dt; GFX.fpsN++;
+  if (GFX.fpsT < 5) return;
+  const fps = GFX.fpsN / GFX.fpsT; GFX.fpsT = 0; GFX.fpsN = 0;
+  const i = LEVELS.indexOf(GFX.level);
+  if (fps < 28 && i > 0) {
+    GFX.autoLevel = LEVELS[i - 1]; GFX.lockUp = true; applyGraphics(GFX.autoLevel);
+    if (GAME.state === 'play') notify(`Graphics set to ${GFX.autoLevel[0].toUpperCase() + GFX.autoLevel.slice(1)} to keep things smooth.`);
+  } else if (fps > 57 && !GFX.lockUp && !IS_TOUCH && i < 3) { GFX.autoLevel = LEVELS[i + 1]; applyGraphics(GFX.autoLevel); }
+}
