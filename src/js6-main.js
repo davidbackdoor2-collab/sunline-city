@@ -358,11 +358,12 @@ function resetWorldState() {
   resetLamps(); resetTrees(); resetJewels(); MS.retry = null;
   GAME.timers.length = 0; GAME.waypoint = null;
 }
+const storyOf = s => s.storyV === 2 ? s.story : [0, 1, 2, 2, 3, 3, 4][s.story] || 0;
 function startGame(cont) {
   audioInit();
   resetWorldState();
   const s = cont ? loadSave() : null;
-  stats.tokens = new Set(s ? s.tokens : []); stats.story = s ? (s.storyV === 2 ? s.story : [0, 1, 2, 2, 3, 3, 4][s.story] || 0) : 0; stats.fares = s ? s.fares : 0; stats.side = new Set(s && s.side ? s.side : []); stats.stunts = s ? s.stunts : 0; stats.best = s ? s.best : 0;
+  stats.tokens = new Set(s ? s.tokens : []); stats.story = s ? storyOf(s) : 0; stats.fares = s ? s.fares : 0; stats.side = new Set(s && s.side ? s.side : []); stats.stunts = s ? s.stunts : 0; stats.best = s ? s.best : 0;
   player.money = s ? s.money : 200; player.hp = 100; player.dead = false;
   player.ammo = s ? (typeof s.ammo === 'number' ? { pistol: s.ammo } : Object.assign({}, s.ammo)) : { pistol: 48 };
   player.owned = new Set(s && s.owned ? s.owned : ['fists', 'pistol']); player.owned.add('fists');
@@ -374,7 +375,7 @@ function startGame(cont) {
     respawnAt(INTRO_SPOT[0], INTRO_SPOT[1], -Math.PI / 2);
     spawnVehicle('compact', CITY + 30, PIERZ + 20, Math.PI, 0xff8c69).hold = true;
   }
-  $('title').hidden = true; $('settings').hidden = true;
+  $('title').hidden = true; $('settings').hidden = true; $('keysdlg').hidden = true;
   GAME.time = 0;
   hud.money(); hud.weapon(); hud.vehicle(null);
   saveGame();
@@ -407,7 +408,7 @@ function toTitle() {
   $('pause').hidden = true; $('settings').hidden = true; $('hud').hidden = true; $('touch').hidden = true; $('title').hidden = false;
   GAME.state = 'title'; player.dead = true; player.m.g.visible = false; if (AU.ctx) AU.ctx.resume();
   radio.exitCar();
-  $('b-cont').hidden = !loadSave();
+  renderTitle();
   resetWorldState();
 }
 function handleActions() {
@@ -514,7 +515,7 @@ function frame(now) {
   gfxAuto(dt);
   try {
     readPad();
-    if (GAME.state === 'title') { if (pressed.has('padA') && $('settings').hidden) startGame(!!loadSave()); pressed.clear(); stepTitle(dt); }
+    if (GAME.state === 'title') { if (pressed.has('padA') && $('settings').hidden && $('keysdlg').hidden) (loadSave() ? $('b-cont') : $('b-play')).click(); pressed.clear(); stepTitle(dt); }
     else if (GAME.state === 'intro') { stepIntro(dt); pressed.clear(); }
     else {
       if (GAME.state === 'shop') { if (pressed.has('pause') || pressed.has('enter')) closeShop(); }
@@ -527,6 +528,14 @@ function frame(now) {
   } catch (e) { console.error(e); GAME.err = (GAME.err || 0) + 1; }
 }
 
+// main menu: what Continue picks up, and who is on the island right now
+function renderTitle() {
+  const s = loadSave(), n = ghosts.count;
+  $('b-cont').hidden = !s;
+  if (s) $('contsub').textContent = `$${Math.floor(s.money).toLocaleString('en-US')} \u00b7 ${storyOf(s)} of ${STORY.length} jobs done`;
+  $('b-online').classList.toggle('live', ghosts.on && n > 0);
+  $('onlinesub').textContent = !ghosts.on ? 'Share the island with everyone playing now' : n ? `${n} player${n === 1 ? ' is' : 's are'} on the island now` : 'Nobody else is here yet. Be the first';
+}
 // ---------- boot ----------
 function boot(hotData) {
   GAME.hot = hotData || null;
@@ -537,9 +546,14 @@ function boot(hotData) {
   player.m = charMesh(HEROES.ray.look); player.m.heroId = 'ray'; scene.add(player.m.g); player.m.g.visible = false; player.dead = true;
   placeContacts();
   initSettings();
-  $('b-cont').hidden = !loadSave();
-  $('b-play').onclick = () => startGame(false);
-  $('b-cont').onclick = () => startGame(true);
+  renderTitle();
+  $('b-play').onclick = () => { setOnline(false); startGame(false); };
+  $('b-cont').onclick = () => { setOnline(false); startGame(true); };
+  $('b-online').onclick = () => { setOnline(true); startGame(!!loadSave()); };
+  $('b-keys').onclick = () => { $('keysdlg').hidden = false; $('b-kdone').focus(); };
+  $('b-kdone').onclick = () => { $('keysdlg').hidden = true; $('b-keys').focus(); };
+  $('keysdlg').addEventListener('keydown', e => { if (e.key === 'Escape') $('b-kdone').click(); });
+  $('keysdlg').addEventListener('click', e => { if (e.target.id === 'keysdlg') $('b-kdone').click(); });
   $('b-resume').onclick = () => togglePause();
   $('b-quit').onclick = () => toTitle();
   $('b-skip').onclick = () => finishIntro();

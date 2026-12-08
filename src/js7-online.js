@@ -186,6 +186,7 @@ function updateOnlineTag() {
   const t = $('online-tag'); if (!t) return;
   t.hidden = !ghosts.on || ghosts.count === 0;
   t.textContent = ghosts.count === 1 ? '1 other player online' : `${ghosts.count} other players online`;
+  renderTitle();
 }
 function renderOnlineList() {
   const on = ghosts.on && ghosts.list.some(g => g.have);

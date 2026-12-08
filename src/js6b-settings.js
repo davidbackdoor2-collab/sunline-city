@@ -8,21 +8,21 @@ function loadSettings() {
 }
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { } }
 const SROWS = [
-  { k: 'hero', label: 'Character', opts: [['ray', 'Ray'], ['dani', 'Dani']], note: () => `${hero().bio}. ${hero().perk}: ${hero().perkText}` },
-  { k: 'touch', label: 'Touch controls', opts: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], note: () => `Joystick and buttons for iPad and phones. Auto ${AUTO_TOUCH ? 'turns them on for this device' : 'leaves them off here because a mouse was detected'}.` },
+  { sec: 'Game', k: 'hero', label: 'Character', opts: [['ray', 'Ray'], ['dani', 'Dani']], note: () => `${hero().bio}. ${hero().perk}: ${hero().perkText}` },
+  { k: 'weather', label: 'Weather', opts: [['dynamic', 'Changes'], ['clear', 'Sunny'], ['cloudy', 'Cloudy'], ['rain', 'Rain'], ['storm', 'Storms']], note: () => 'Changes: sun, cloud, rain and thunderstorms roll through on their own. Wet roads are slippery.' },
+  { k: 'sound', label: 'Sound', opts: [[true, 'On'], [false, 'Off']] },
+  { sec: 'Controls', k: 'touch', label: 'Touch controls', opts: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], note: () => `Joystick and buttons for iPad and phones. Auto ${AUTO_TOUCH ? 'turns them on for this device' : 'leaves them off here because a mouse was detected'}.` },
   { k: 'size', label: 'Button size', opts: [['normal', 'Normal'], ['large', 'Large']], note: () => 'Large is easier to hit on an iPad held in landscape.' },
   { k: 'sens', label: 'Look speed', opts: [[0.6, 'Slow'], [1, 'Normal'], [1.6, 'Fast']] },
   { k: 'invert', label: 'Invert look', opts: [[false, 'Off'], [true, 'On']] },
-  { k: 'sound', label: 'Sound', opts: [[true, 'On'], [false, 'Off']] },
-  { k: 'weather', label: 'Weather', opts: [['dynamic', 'Changes'], ['clear', 'Sunny'], ['cloudy', 'Cloudy'], ['rain', 'Rain'], ['storm', 'Storms']], note: () => 'Changes: sun, cloud, rain and thunderstorms roll through on their own. Wet roads are slippery.' },
-  { k: 'online', label: 'Online play', opts: [[true, 'On'], [false, 'Off']], note: () => ghosts.on && !(ghosts.relay && ghosts.room && !ghosts.room.connected()) ? `Connected. ${ghosts.count ? ghosts.count + ' other player' + (ghosts.count === 1 ? '' : 's') + ' here now.' : 'Nobody else is here right now.'} Press B to chat.` : ghosts.on ? 'Connecting to the online relay…' : window.claude ? 'Everyone who has the game open shares the island.' : 'Everyone playing on this website shares the island, through free public relay servers. Other players see your name, where you are and what you say in chat.' },
+  { sec: 'Online', k: 'online', label: 'Online play', opts: [[true, 'On'], [false, 'Off']], note: () => ghosts.on && !(ghosts.relay && ghosts.room && !ghosts.room.connected()) ? `Connected. ${ghosts.count ? ghosts.count + ' other player' + (ghosts.count === 1 ? '' : 's') + ' here now.' : 'Nobody else is here right now.'} Press B to chat.` : ghosts.on ? 'Connecting to the online relay…' : window.claude ? 'Everyone who has the game open shares the island.' : 'Everyone playing on this website shares the island, through free public relay servers. Other players see your name, where you are and what you say in chat.' },
   { k: 'name', label: 'Your name online', input: true, show: () => !window.claude, note: () => 'What other players see above your head. Up to 20 letters.' },
   { k: 'pvp', label: 'Player vs player', opts: [[false, 'Off'], [true, 'On']], note: () => 'When you and another player both turn this on, you can shoot each other and run each other over.' },
-  { k: 'graphics', label: 'Graphics', opts: [['auto', 'Auto'], ['ultra', 'Ultra'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], note: () => (settings.graphics === 'auto' ? `Auto picks the best level this device runs smoothly. Now: ${GFX.level[0].toUpperCase() + GFX.level.slice(1)}. ` : '') + 'Ultra adds full-resolution glow, sun rays, sharper shadows and a longer view.' }
+  { sec: 'Graphics', k: 'graphics', label: 'Graphics', opts: [['auto', 'Auto'], ['ultra', 'Ultra'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], note: () => (settings.graphics === 'auto' ? `Auto picks the best level this device runs smoothly. Now: ${GFX.level[0].toUpperCase() + GFX.level.slice(1)}. ` : '') + 'Ultra adds full-resolution glow, sun rays, sharper shadows and a longer view.' }
 ];
 function renderSettings() {
   const box = $('srows'); if (!box) return;
-  box.innerHTML = SROWS.map((r, ri) => r.show && !r.show() ? '' : r.input ? `<div class="srow"><div class="sl"><b>${r.label}</b><small>${r.note()}</small></div><input id="s-name" class="sname" maxlength="20" autocomplete="nickname" spellcheck="false" aria-label="${r.label}"></div>` : `<div class="srow"><div class="sl"><b>${r.label}</b>${r.note ? `<small>${r.note()}</small>` : ''}</div><div class="seg" role="radiogroup" aria-label="${r.label}">${r.opts.map(([v, t], oi) => `<button type="button" role="radio" aria-checked="${settings[r.k] === v}" data-r="${ri}" data-o="${oi}">${t}</button>`).join('')}</div></div>`).join('');
+  box.innerHTML = SROWS.map((r, ri) => r.show && !r.show() ? '' : (r.sec ? `<h3 class="ssec">${r.sec}</h3>` : '') + (r.input ? `<div class="srow"><div class="sl"><b>${r.label}</b><small>${r.note()}</small></div><input id="s-name" class="sname" maxlength="20" autocomplete="nickname" spellcheck="false" aria-label="${r.label}"></div>` : `<div class="srow"><div class="sl"><b>${r.label}</b>${r.note ? `<small>${r.note()}</small>` : ''}</div><div class="seg" role="radiogroup" aria-label="${r.label}">${r.opts.map(([v, t], oi) => `<button type="button" role="radio" aria-checked="${settings[r.k] === v}" data-r="${ri}" data-o="${oi}">${t}</button>`).join('')}</div></div>`)).join('');
   const sn = $('s-name'); if (sn && document.activeElement !== sn) sn.value = settings.name || '';
   const pad = $('padline'); if (pad) pad.textContent = PAD.on ? 'Controller connected.' : 'Controllers work too: sticks to move and look, RT fire or gas, LT aim or brake, A jump, Y vehicle, RB weapon.';
 }
@@ -45,6 +45,8 @@ function applySettings() {
   if (settings.online === false) { if (ghosts.on) stopOnline(); } else if (!ghosts.on) { if (ghosts.room) { ghosts.on = true; ghosts.last = null; } else startOnline(); }
   renderSettings(); renderHeroPicker();
 }
+// the main menu picks solo or online; Settings can still switch it mid-game
+function setOnline(on) { if (settings.online !== on) { settings.online = on; saveSettings(); applySettings(); } }
 let settingsFrom = null;
 function openSettings(from) {
   settingsFrom = from; $('settings').hidden = false; renderSettings();
