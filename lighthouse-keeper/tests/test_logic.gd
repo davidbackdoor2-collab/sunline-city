@@ -20,8 +20,24 @@ func _initialize() -> void:
 		check(main.land_h(d.x, d.z) < -1.5, "dock %s is in water" % d)
 	check(main.rocks.size() > 30, "the Teeth were placed (%d)" % main.rocks.size())
 
-	# A boat that sees the beam turns towards it.
+	# The story moves on when the keeper turns the lamp, and a boat comes in.
 	main.state = "play"
+	main._start_chapter(main.LAMP_CH)
+	main.aim_time = 2.5
+	main._update_story(0.1)
+	check(main.chapter == main.HORN and main.chapter_ships.size() == 1, "turning the lamp starts the story")
+	main.chapter_ships[0].wreck()
+	main._update_story(0.1)
+	main._update_story(0.1)
+	check(main.chapter == main.DOOR and main.checkpoint == main.DOOR, "a lost boat does not end the game; the story goes on")
+	main._start_chapter(main.GUIDE)
+	check(main.checkpoint == main.HORN, "a restart from the guide chapter respawns its boat")
+	for s0 in main.ships:
+		s0.queue_free()
+	main.ships.clear()
+	main.lost = 0
+
+	# A boat that sees the beam turns towards it.
 	main.spawn_timer = 999.0
 	var s = main.Ship.new()
 	s.wrecked.connect(main._on_wrecked)

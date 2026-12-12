@@ -8,8 +8,8 @@ const Keeper = preload("res://player.gd")
 
 ## Saltmoor Light. Builds the whole world in code, then runs the night.
 
-const GOAL := 7
-const MAX_LOST := 3
+enum { LAMP_CH, HORN, GUIDE, DOOR, TWO, SEA_CH, DAWN }
+const DAWN_LENGTH := 150.0
 const FLOOR := 28.0
 const LAMP := Vector3(0, 32.0, 0)
 const LAMP_TURN := 0.9  # rad/s: the lens is heavy
@@ -26,15 +26,22 @@ const NAMES := ["Margaret Ann", "Saint Brendan", "Grey Gull", "Providence", "Hes
 var rng := RandomNumberGenerator.new()
 var state := "title"  # title, play, caught, over
 var t := 0.0
-var play_time := 0.0
 var storm := 1.15
-var saved := 0
+var saved := 0  # never shown: the story and the ending remember
 var lost := 0
+static var checkpoint := 0  # survives reloading the scene after being caught
+var chapter := -1
+var chapter_time := 0.0
+var chapter_ships: Array = []
+var aim_time := 0.0
+var stalker_enabled := false
+var won_game := false
+var narration: Array[String] = []
 var dread := 0.0
 var rocks: Array[Dictionary] = []  # pos (Vector3 top), x, z, r
 var ships: Array = []
 var names := NAMES.duplicate()
-var spawn_timer := 5.0
+var spawn_timer := 0.0
 var stalker_timer := 55.0
 var lightning_timer := 6.0
 var flashes: Array[Vector2] = []  # (time, strength)
@@ -64,7 +71,7 @@ var whisper: AudioStreamPlayer
 var thunder: AudioStreamPlayer
 var sting: AudioStreamPlayer
 var door_audio: AudioStreamPlayer3D
-var hud: Label
+var objective: Label
 var msg: Label
 var msg_time := 0.0
 var overlay: ColorRect
@@ -87,15 +94,12 @@ func _ready() -> void:
 	_build_audio()
 	_build_ui()
 	rng.randomize()
-	_show_overlay("SALTMOOR LIGHT", "The night of the 14th of November, 1893\n\n"
-		+ "The boats are coming home blind through the storm.\n"
-		+ "Hold the LEFT MOUSE BUTTON and the lamp turns to where you look.\n"
-		+ "A boat that sees the light will follow it.\n"
-		+ "Lead them past the Teeth to the green buoy at the harbour mouth.\n\n"
-		+ "The last keeper never came down from this gallery.\n"
-		+ "If you hear the door, turn around.\n\n"
-		+ "WASD walk the gallery    Mouse look    Esc release the mouse\n\n"
-		+ "Click to begin")
+	if checkpoint == 0:
+		_show_overlay("SALTMOOR LIGHT", "The night of the 14th of November, 1893\n\n\n"
+			+ "WASD  walk the gallery\nMouse  look\nHold left mouse  turn the lamp to where you look\nEsc  free the mouse\n\n\n"
+			+ "Click to begin")
+	else:
+		_show_overlay("", "The watch goes on.\n\nClick to take up the light again")
 
 
 # ---------------------------------------------------------------- world
@@ -553,10 +557,14 @@ func _build_ui() -> void:
 	root.theme = theme
 	ui.add_child(root)
 
-	hud = Label.new()
-	hud.position = Vector2(36, 28)
-	hud.add_theme_font_size_override("font_size", 22)
-	root.add_child(hud)
+	objective = Label.new()
+	objective.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	objective.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	objective.position.y = 34
+	objective.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	objective.add_theme_font_size_override("font_size", 25)
+	objective.add_theme_color_override("font_color", Color(0.93, 0.86, 0.68))
+	root.add_child(objective)
 	var dot := ColorRect.new()
 	dot.color = Color(1, 1, 1, 0.35)
 	dot.anchor_left = 0.5
@@ -594,9 +602,15 @@ func _show_overlay(title: String, body: String) -> void:
 	overlay_text.text = title + "\n\n" + body
 
 
-func say(text: String, seconds := 6.0) -> void:
-	msg.text = text
-	msg_time = seconds
+## Queue a line of the keeper's narration as a subtitle.
+func say(text: String) -> void:
+	narration.append(text)
+
+
+func set_objective(text: String) -> void:
+	objective.text = text
+	objective.modulate.a = 0.0
+	create_tween().tween_property(objective, "modulate:a", 1.0, 1.5)
 
 
 # ---------------------------------------------------------------- input
@@ -609,11 +623,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				overlay.visible = false
 				player.enabled = true
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-				say("Hold the left mouse button to turn the lamp.", 7.0)
+				_start_chapter(checkpoint)
 			"play":
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			"over":
 				if overlay.modulate.a > 0.9:
+					if won_game:
+						checkpoint = 0
 					get_tree().reload_current_scene()
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -630,23 +646,24 @@ func _process(delta: float) -> void:
 	gallery_lamp.light_energy = 2.2 + sin(t * 13.0) * 0.06 + sin(t * 7.3) * 0.05
 	_update_lightning(delta)
 	if state == "play" or state == "ending":
-		play_time += delta
 		_update_lamp(delta)
 		_update_ships(delta)
 		if state == "play":
 			_update_stalker(delta)
+			_update_story(delta)
 	else:
 		lamp_pivot.look_at(LAMP + lamp_dir, Vector3.UP)
 	_update_dread(delta)
-	if msg_time > 0.0:
-		msg_time -= delta
-		msg.modulate.a = clampf(msg_time, 0.0, 1.0)
-	if state == "play":
-		hud.text = "Brought home  %d / %d\nLost to the Teeth  %d / %d" % [saved, GOAL, lost, MAX_LOST]
+	msg_time -= delta
+	if msg_time <= 0.0 and not narration.is_empty():
+		msg.text = narration.pop_front()
+		msg_time = 3.0 + msg.text.length() * 0.06
+	msg.modulate.a = clampf(msg_time, 0.0, 1.0)
 
 
 func _update_lamp(delta: float) -> void:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		aim_time += delta
 		var cam: Camera3D = player.camera
 		var o := cam.global_position
 		var d := -cam.global_transform.basis.z
@@ -670,11 +687,6 @@ func beam_spot() -> Variant:
 
 
 func _update_ships(delta: float) -> void:
-	var sailing := ships.filter(func(s): return s.state == Ship.SAILING)
-	spawn_timer -= delta
-	if spawn_timer <= 0.0 and sailing.size() < 3 and saved + sailing.size() < GOAL:
-		_spawn_ship()
-		spawn_timer = lerpf(32.0, 18.0, progress())
 	var spot_pos: Variant = beam_spot()
 	for s in ships.duplicate():
 		if not is_instance_valid(s):
@@ -684,7 +696,7 @@ func _update_ships(delta: float) -> void:
 		if s.state != Ship.SAILING:
 			continue
 		if s.position.distance_to(BUOY) < HARBOUR_RADIUS:
-			s.make_safe(DOCKS[saved % DOCKS.size()])
+			s.make_safe(DOCKS[(saved + lost) % DOCKS.size()])
 			continue
 		var bow: Vector3 = s.position + s.forward() * 6.0
 		for p in [bow, s.position]:
@@ -699,11 +711,12 @@ func _update_ships(delta: float) -> void:
 
 
 func progress() -> float:
-	return clampf(float(saved + lost) / GOAL, 0.0, 1.0)
+	return clampf(float(chapter) / DAWN, 0.0, 1.0)
 
 
-func _spawn_ship() -> void:
-	var a := rng.randf_range(-1.3, 0.75)
+func _spawn_ship(a: float = NAN) -> Ship:
+	if is_nan(a):
+		a = rng.randf_range(-1.3, 0.75)
 	var s := Ship.new()
 	s.position = Vector3(sin(a) * 420.0, 0, -cos(a) * 420.0)
 	s.heading = atan2(s.position.x, s.position.z) + rng.randf_range(-0.2, 0.2)
@@ -717,7 +730,8 @@ func _spawn_ship() -> void:
 	ships.append(s)
 	var dirs := ["west", "north-west", "north", "north-east"]
 	var dir: String = dirs[clampi(int(round((a + PI / 2.0) / (PI / 4.0))), 0, 3)]
-	say("A horn to the %s: the %s, coming in blind." % [dir, s.ship_name])
+	say("A horn to the %s. The %s, coming in blind." % [dir, s.ship_name])
+	return s
 
 
 func _drowned_on(rock: Dictionary) -> void:
@@ -730,19 +744,116 @@ func _drowned_on(rock: Dictionary) -> void:
 func _on_wrecked(s: Ship) -> void:
 	lost += 1
 	dread = minf(dread + 0.45, 1.0)
-	say("The %s has struck the Teeth." % s.ship_name)
-	if lost >= MAX_LOST:
-		_end("THE TEETH", "Three boats lay broken on the rocks by morning.\n"
-			+ "The Board of Trade found the lamp still burning,\nand no keeper on the gallery.", 5.0)
+	say(["The %s went onto the Teeth. I heard them in the water for a long time.",
+		"Wood breaking, out in the dark. Then the %s's lantern went under.",
+		"The %s is gone. Something on the rocks is standing up."][lost % 3] % s.ship_name)
 
 
 func _on_saved(s: Ship) -> void:
 	saved += 1
-	say("The %s is past the buoy. A bell rings in the harbour." % s.ship_name)
-	if saved >= GOAL:
-		_end("DAWN", "The storm blew itself out a little after five.\n"
-			+ "Seven boats came home to Saltmoor.\n\n"
-			+ "Nobody could explain the wet footprints\nthat went up the stairs, and did not come down.", 4.0, true)
+	say(["The %s is past the buoy. The harbour bell is ringing.",
+		"The bell again. The %s is home.",
+		"Lanterns on the quay. The %s made it in."][saved % 3] % s.ship_name)
+
+
+# ---------------------------------------------------------------- the story
+
+func _resolved(list: Array) -> bool:
+	return list.all(func(s): return not is_instance_valid(s) or s.state != Ship.SAILING)
+
+
+func _start_chapter(i: int) -> void:
+	chapter = i
+	chapter_time = 0.0
+	checkpoint = HORN if i == GUIDE else i  # a restart needs its boat spawned again
+	match i:
+		LAMP_CH:
+			say("Tom Ashe kept this light for thirty-one years.")
+			say("Three nights ago he stopped answering the bell. They sent me up to finish his watch.")
+			set_objective("Turn the lamp towards the sea")
+		HORN:
+			chapter_ships = [_spawn_ship(-0.45)]
+			set_objective("Find the boat in the dark")
+		GUIDE:
+			set_objective("Lead the %s past the rocks to the green buoy" % chapter_ships[0].ship_name)
+		DOOR:
+			set_objective("")
+			say("Below me, the stair door opened.")
+			say("Nobody else has a key.")
+			get_tree().create_timer(2.0).timeout.connect(_stalker_visit)
+		TWO:
+			stalker_enabled = true
+			stalker_timer = 40.0
+			say("It was wearing Tom's oilskin.")
+			chapter_ships = [_spawn_ship(-1.0), _spawn_ship(0.5)]
+			say("Two more horns. Close together.")
+			set_objective("Bring both boats home through the Teeth")
+		SEA_CH:
+			stalker_enabled = false
+			lightning_timer = 3.0
+			say("The storm was right on top of us now.")
+			set_objective("Watch the sea when the lightning comes")
+		DAWN:
+			stalker_enabled = true
+			stalker_timer = 25.0
+			spawn_timer = 6.0
+			say("It is waiting for the lamp to go out.")
+			say("Then it will not have to wait any more.")
+			set_objective("Keep the light burning until dawn")
+
+
+func _update_story(delta: float) -> void:
+	chapter_time += delta
+	match chapter:
+		LAMP_CH:
+			if aim_time > 2.0:
+				_start_chapter(HORN)
+		HORN:
+			var spot: Variant = beam_spot()
+			var boat = chapter_ships[0]
+			if _resolved(chapter_ships) or spot != null and boat.position.distance_to(spot) < 70.0:
+				say("There. A masthead lantern. They have seen the light.")
+				_start_chapter(GUIDE)
+		GUIDE:
+			if _resolved(chapter_ships):
+				_start_chapter(DOOR)
+		DOOR:
+			if stalker.active and objective.text == "":
+				set_objective("Find what came through the door. Do not look away")
+		TWO:
+			if _resolved(chapter_ships):
+				_start_chapter(SEA_CH)
+		SEA_CH:
+			if giant.visible:
+				var cam: Camera3D = player.camera
+				var to := (giant.position + Vector3(0, 210, 0) - cam.global_position).normalized()
+				if -cam.global_transform.basis.z.dot(to) > 0.75:
+					say("Something was standing in the sea. Taller than the light.")
+					_start_chapter(DAWN)
+		DAWN:
+			spawn_timer -= delta
+			var sailing := ships.filter(func(s): return s.state == Ship.SAILING).size()
+			if spawn_timer <= 0.0 and sailing < 2 and chapter_time < DAWN_LENGTH - 40.0:
+				_spawn_ship()
+				spawn_timer = rng.randf_range(18.0, 28.0)
+			sky_mat.set_shader_parameter("dawn", clampf((chapter_time - DAWN_LENGTH + 40.0) / 40.0, 0.0, 0.6))
+			if chapter_time > DAWN_LENGTH:
+				won_game = true
+				var tally := "Every boat that came in that night came home." if lost == 0 \
+					else "Not every boat came home. The ones that did not are still out on the Teeth, standing."
+				_end("DAWN", "The storm blew itself out a little after five.\n" + tally + "\n\n"
+					+ "Nobody could explain the wet footprints\nthat went up the stairs, and did not come down.", 2.0, true)
+
+
+func _stalker_visit() -> void:
+	if state != "play" or stalker.active:
+		return
+	door_audio.stream = Sfx.get_sound("creak")
+	door_audio.play()
+	create_tween().tween_property(door, "rotation:y", deg_to_rad(105.0), 1.6).set_trans(Tween.TRANS_SINE)
+	get_tree().create_timer(1.5).timeout.connect(func():
+		if state == "play":
+			stalker.appear(0.75 + 0.6 * progress()))
 
 
 func _update_stalker(delta: float) -> void:
@@ -750,17 +861,14 @@ func _update_stalker(delta: float) -> void:
 	if stalker.active:
 		return
 	stalker_timer -= delta
-	if stalker_timer <= 0.0:
-		stalker_timer = lerpf(45.0, 24.0, progress()) + rng.randf_range(0.0, 12.0)
-		door_audio.stream = Sfx.get_sound("creak")
-		door_audio.play()
-		create_tween().tween_property(door, "rotation:y", deg_to_rad(105.0), 1.6).set_trans(Tween.TRANS_SINE)
-		get_tree().create_timer(1.5).timeout.connect(func():
-			if state == "play":
-				stalker.appear(0.75 + 0.6 * progress()))
+	if stalker_enabled and stalker_timer <= 0.0:
+		stalker_timer = lerpf(45.0, 22.0, progress()) + rng.randf_range(0.0, 12.0)
+		_stalker_visit()
 
 
 func _on_banished() -> void:
+	if chapter == DOOR:
+		_start_chapter(TWO)
 	dread = maxf(dread - 0.2, 0.0)
 	create_tween().tween_property(door, "rotation:y", 0.0, 0.4)
 	door_audio.stream = Sfx.get_sound("step")
@@ -779,7 +887,7 @@ func _on_caught() -> void:
 	player.pitch = 0.0
 	sting.play()
 	post_mat.set_shader_parameter("red", 0.35)
-	_end("THE STAIRS", "Something came up the stairs.\n\nThe lamp burned on until morning,\nand the boats came in on their own, or did not.", 1.2)
+	_end("", "Something came up the stairs.", 1.2)
 
 
 func _end(title: String, body: String, delay: float, won := false) -> void:
@@ -793,7 +901,8 @@ func _end(title: String, body: String, delay: float, won := false) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if won:
 		create_tween().tween_method(func(v): sky_mat.set_shader_parameter("dawn", v), 0.0, 0.6, 6.0)
-	_show_overlay(title, body + "\n\n\nClick to keep the light again")
+	objective.text = ""
+	_show_overlay(title, body + ("\n\n\nClick to keep the light again" if won else "\n\n\nClick to take up the watch again"))
 	overlay.modulate.a = 0.0
 	create_tween().tween_property(overlay, "modulate:a", 1.0, 2.0)
 
@@ -810,10 +919,12 @@ func _update_lightning(delta: float) -> void:
 			thunder.volume_db = linear_to_db(strength) + 2.0
 			thunder.pitch_scale = rng.randf_range(0.8, 1.1)
 			thunder.play())
-		# Something stands out at sea. It is closer each time.
-		if state == "play" and play_time > 40.0:
-			var a := rng.randf_range(-1.3, 1.0)
-			var dist := lerpf(900.0, 420.0, progress())
+		if chapter == SEA_CH:
+			lightning_timer = rng.randf_range(4.0, 7.0)
+		# Something stands out at sea, from the second pair of boats on.
+		if state == "play" and chapter >= TWO:
+			var a := rng.randf_range(-0.6, 0.6) if chapter == SEA_CH else rng.randf_range(-1.3, 1.0)
+			var dist := 480.0 if chapter >= SEA_CH else 850.0
 			giant.position = Vector3(sin(a) * dist, -150.0, -cos(a) * dist)
 			giant.look_at(Vector3(0, giant.position.y, 0), Vector3.UP)
 			giant.set_meta("armed", true)
