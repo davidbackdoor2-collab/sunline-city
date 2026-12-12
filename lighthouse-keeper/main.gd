@@ -72,6 +72,7 @@ var thunder: AudioStreamPlayer
 var sting: AudioStreamPlayer
 var door_audio: AudioStreamPlayer3D
 var objective: Label
+var _objective_fade: Tween
 var msg: Label
 var msg_time := 0.0
 var overlay: ColorRect
@@ -558,9 +559,8 @@ func _build_ui() -> void:
 	ui.add_child(root)
 
 	objective = Label.new()
-	objective.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	objective.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	objective.position.y = 34
+	objective.anchor_right = 1.0
+	objective.offset_top = 34.0
 	objective.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	objective.add_theme_font_size_override("font_size", 25)
 	objective.add_theme_color_override("font_color", Color(0.93, 0.86, 0.68))
@@ -577,9 +577,14 @@ func _build_ui() -> void:
 	dot.offset_bottom = 1.5
 	root.add_child(dot)
 	msg = Label.new()
-	msg.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	msg.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	msg.position.y -= 120
+	msg.anchor_left = 0.15
+	msg.anchor_right = 0.85
+	msg.anchor_top = 1.0
+	msg.anchor_bottom = 1.0
+	msg.offset_top = -170.0
+	msg.offset_bottom = -80.0
+	msg.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	msg.add_theme_font_size_override("font_size", 26)
 	root.add_child(msg)
@@ -610,7 +615,10 @@ func say(text: String) -> void:
 func set_objective(text: String) -> void:
 	objective.text = text
 	objective.modulate.a = 0.0
-	create_tween().tween_property(objective, "modulate:a", 1.0, 1.5)
+	if _objective_fade:
+		_objective_fade.kill()
+	_objective_fade = create_tween()
+	_objective_fade.tween_property(objective, "modulate:a", 1.0, 1.5)
 
 
 # ---------------------------------------------------------------- input
