@@ -20,6 +20,7 @@ var speed := 6.0
 var dock := Vector3.ZERO
 var sink := 0.0
 var horn_t := 0.0
+var ghost := false  # the Endeavour: does not follow the light
 var lantern: OmniLight3D
 var audio: AudioStreamPlayer3D
 var _lit_meshes: Array[MeshInstance3D] = []
@@ -42,12 +43,13 @@ func _ready() -> void:
 	var boom := Build.mesh(Build.cyl(0.25, 0.25, 6.0, 8), Build.mat(Color(0.35, 0.3, 0.24), 0.9), Vector3(0, 3.2, 1.2))
 	boom.rotation.x = PI / 2
 	add_child(boom)
-	_lit(Build.mesh(Build.sphere(0.16), Build.mat(Color.BLACK, 0.3, 0.0, Color(1.0, 0.7, 0.35), 12.0), Vector3(0, 11.2, -1.5), false))
+	var lamp_col := Color(0.55, 1.0, 0.8) if ghost else Color(1.0, 0.7, 0.35)
+	_lit(Build.mesh(Build.sphere(0.16), Build.mat(Color.BLACK, 0.3, 0.0, lamp_col, 12.0), Vector3(0, 11.2, -1.5), false))
 	_lit(Build.mesh(Build.sphere(0.1), Build.mat(Color.BLACK, 0.3, 0.0, Color(1.0, 0.05, 0.03), 10.0), Vector3(-2.1, 2.0, -2.0), false))
 	_lit(Build.mesh(Build.sphere(0.1), Build.mat(Color.BLACK, 0.3, 0.0, Color(0.05, 1.0, 0.25), 10.0), Vector3(2.1, 2.0, -2.0), false))
 	lantern = OmniLight3D.new()
 	lantern.position = Vector3(0, 10.8, -1.5)
-	lantern.light_color = Color(1.0, 0.7, 0.4)
+	lantern.light_color = lamp_col
 	lantern.light_energy = 2.5
 	lantern.omni_range = 28.0
 	lantern.light_volumetric_fog_energy = 4.0
@@ -67,6 +69,7 @@ func _lit(mi: MeshInstance3D) -> void:
 func play(sound: String, db := 0.0) -> void:
 	audio.stream = Sfx.get_sound(sound)
 	audio.volume_db = db
+	audio.pitch_scale = 0.62 if ghost else 1.0
 	audio.play()
 
 
@@ -88,7 +91,7 @@ func tick(delta: float, t: float, storm: float, beam_spot: Variant) -> void:
 			if horn_t <= 0.0:
 				horn_t = randf_range(16.0, 28.0)
 				play("horn", 6.0)
-			if beam_spot != null and position.distance_to(beam_spot) < SEES_LIGHT + 0.12 * position.length():
+			if not ghost and beam_spot != null and position.distance_to(beam_spot) < SEES_LIGHT + 0.12 * position.length():
 				steer_towards(beam_spot, delta)
 			position += forward() * speed * delta
 		SAVED:
@@ -115,6 +118,13 @@ func tick(delta: float, t: float, storm: float, beam_spot: Variant) -> void:
 		pitch += minf(sink * 0.08, 0.5)
 		roll += minf(sink * 0.12, 0.9)
 	rotation = Vector3(pitch, heading, roll * 0.8)
+
+
+## Lantern out, and nobody aboard but the drowned.
+func lights_out() -> void:
+	lantern.visible = false
+	for mi in _lit_meshes:
+		mi.visible = false
 
 
 func wreck() -> void:

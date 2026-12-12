@@ -29,13 +29,47 @@ func _initialize() -> void:
 	main.chapter_ships[0].wreck()
 	main._update_story(0.1)
 	main._update_story(0.1)
-	check(main.chapter == main.DOOR and main.checkpoint == main.DOOR, "a lost boat does not end the game; the story goes on")
+	check(main.chapter == main.BELL and main.checkpoint == main.BELL, "a lost boat does not end the game; the story goes on")
 	main._start_chapter(main.GUIDE)
 	check(main.checkpoint == main.HORN, "a restart from the guide chapter respawns its boat")
 	for s0 in main.ships:
 		s0.queue_free()
 	main.ships.clear()
 	main.lost = 0
+
+	# The bell: walking to the stair door brings the knocking, then the door chapter.
+	main._start_chapter(main.BELL)
+	main.player.position = Vector3(0, 28, 3.3)
+	for i in 160:
+		main._update_story(0.1)
+	check(main.chapter == main.DOOR, "going to the stair door after the bell leads on to the door chapter")
+	# Winding the clockwork: the lamp dies, and the stalker comes while you wind.
+	main._start_chapter(main.WIND)
+	for i in 60:
+		main._update_story(0.1)
+	check(main.lamp_power < 0.1 and main.beam_spot() == null, "the lamp runs down")
+	main.wind = 0.5
+	main._update_story(0.1)
+	check(main.story_flag, "winding halfway brings the stalker up the stairs")
+	main.stalker.vanish()
+	main.wind = 1.0
+	for i in 50:
+		main._update_story(0.1)
+	check(main.lamp_power == 1.0 and main.chapter == main.SEA_CH, "a wound lamp burns again and the story moves on")
+
+	# The ghost boat ignores the light, and is revealed when the beam holds on it.
+	main._start_chapter(main.GHOST)
+	var g = main.ghost
+	g.position = Vector3(0, 0, -200)
+	main.lamp_dir = (Vector3(0, 0, -200) - main.LAMP).normalized()
+	var h0: float = g.heading
+	var kids: int = g.get_child_count()
+	for i in 25:
+		main._update_story(0.1)
+		g.tick(0.1, 0.0, 1.0, main.beam_spot())
+	check(absf(g.heading - h0) < 0.001, "the ghost boat does not follow the light")
+	check(main.story_mark > 0.0 and g.get_child_count() == kids + 4, "holding the beam on it reveals the drowned crew")
+	main.stalker_enabled = false
 
 	# A boat that sees the beam turns towards it.
 	main.spawn_timer = 999.0

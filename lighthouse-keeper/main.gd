@@ -8,7 +8,9 @@ const Keeper = preload("res://player.gd")
 
 ## Saltmoor Light. Builds the whole world in code, then runs the night.
 
-enum { LAMP_CH, HORN, GUIDE, DOOR, TWO, SEA_CH, DAWN }
+enum { LAMP_CH, HORN, GUIDE, BELL, DOOR, TWO, WATCHER, WIND, SEA_CH, GHOST, DAWN }
+const DOOR_POS := Vector2(0, 2.45)
+const CRANK_POS := Vector2(-2.95, 0)
 const DAWN_LENGTH := 150.0
 const FLOOR := 28.0
 const LAMP := Vector3(0, 32.0, 0)
@@ -37,6 +39,16 @@ var aim_time := 0.0
 var stalker_enabled := false
 var won_game := false
 var narration: Array[String] = []
+var story_flag := false  # per-chapter one-shot
+var story_mark := -1.0  # per-chapter time of the chapter's turning point
+var lamp_power := 1.0
+var wind := 0.0
+var shake := 0.0
+var lit_time := 0.0
+var ghost: Ship
+var watcher: Node3D
+var crank: Node3D
+var cone: MeshInstance3D
 var dread := 0.0
 var rocks: Array[Dictionary] = []  # pos (Vector3 top), x, z, r
 var ships: Array = []
@@ -97,7 +109,7 @@ func _ready() -> void:
 	rng.randomize()
 	if checkpoint == 0:
 		_show_overlay("SALTMOOR LIGHT", "The night of the 14th of November, 1893\n\n\n"
-			+ "WASD  walk the gallery\nMouse  look\nHold left mouse  turn the lamp to where you look\nEsc  free the mouse\n\n\n"
+			+ "WASD  walk the gallery\nMouse  look\nHold left mouse  turn the lamp to where you look\nE  use\nEsc  free the mouse\n\n\n"
 			+ "Click to begin")
 	else:
 		_show_overlay("", "The watch goes on.\n\nClick to take up the light again")
@@ -328,6 +340,17 @@ func _build_lighthouse() -> void:
 		var w := Build.mesh(Build.box(Vector3(0.5, 0.8, 0.06)), window, Vector3(sin(a) * 2.41, FLOOR + 1.5, cos(a) * 2.41), false)
 		w.rotation.y = a
 		add_child(w)
+	# The clockwork that turns the lens; its winding handle comes through the west wall.
+	var brass := Build.mat(Color(0.3, 0.22, 0.1), 0.35, 0.9)
+	add_child(Build.mesh(Build.box(Vector3(0.25, 0.5, 0.5)), iron, Vector3(-2.5, FLOOR + 1.1, 0)))
+	crank = Node3D.new()
+	crank.position = Vector3(-2.66, FLOOR + 1.1, 0)
+	add_child(crank)
+	var arm_m := Build.mesh(Build.box(Vector3(0.05, 0.36, 0.05)), brass, Vector3(0, 0.16, 0))
+	crank.add_child(arm_m)
+	var knob := Build.mesh(Build.cyl(0.035, 0.035, 0.18, 8), Build.mat(Color(0.12, 0.08, 0.05), 0.6), Vector3(-0.09, 0.32, 0))
+	knob.rotation.z = PI / 2
+	crank.add_child(knob)
 	# Lantern: glass, astragals, copper roof.
 	var glass := StandardMaterial3D.new()
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -451,7 +474,7 @@ func _build_lamp() -> void:
 	lamp_pivot.add_child(spot)
 
 	var length := 320.0
-	var cone := Build.mesh(Build.cyl(tan(deg_to_rad(4.5)) * length + 0.6, 0.6, length, 32, false),
+	cone = Build.mesh(Build.cyl(tan(deg_to_rad(4.5)) * length + 0.6, 0.6, length, 32, false),
 		Build.shader_mat("res://shaders/beam.gdshader", {"noise_tex": Build.noise_tex(0.02), "length_m": length}),
 		Vector3(0, 0, -length / 2.0), false)
 	cone.rotation.x = -PI / 2
@@ -477,6 +500,16 @@ func _build_actors() -> void:
 	stalker.camera = player.camera
 	stalker.caught.connect(_on_caught)
 	stalker.banished.connect(_on_banished)
+
+	watcher = Build.figure(Build.mat(Color(0.36, 0.38, 0.35), 0.4), Build.mat(Color.BLACK, 1.0, 0.0, Color(0.8, 0.95, 0.9), 6.0), 1.0)
+	var wl := OmniLight3D.new()
+	wl.position = Vector3(0, 2.2, -1.0)
+	wl.light_color = Color(0.5, 0.75, 0.8)
+	wl.light_energy = 1.2
+	wl.omni_range = 4.0
+	watcher.add_child(wl)
+	watcher.visible = false
+	add_child(watcher)
 
 	giant = Build.figure(Build.shader_mat("res://shaders/silhouette.gdshader"), Build.shader_mat("res://shaders/silhouette.gdshader"), 130.0)
 	giant.visible = false
@@ -651,11 +684,18 @@ func _process(delta: float) -> void:
 	rain.global_position = player.camera.global_position + Vector3(-4, 14, -2)
 	buoy.position.y = Sea.sample(BUOY.x, BUOY.z, t, storm).x - 0.3
 	buoy_light.light_energy = 3.0 if fmod(t, 3.0) < 0.7 else 0.0
-	gallery_lamp.light_energy = 2.2 + sin(t * 13.0) * 0.06 + sin(t * 7.3) * 0.05
+	gallery_lamp.light_energy = (2.2 + sin(t * 13.0) * 0.06 + sin(t * 7.3) * 0.05) * lamp_power
+	if stalker.closeness > 0.35 and randf() < stalker.closeness:
+		gallery_lamp.light_energy *= randf_range(0.0, 0.5)  # it drowns the lantern as it comes
+	shake = move_toward(shake, 0.0, delta * 0.8)
+	player.camera.h_offset = randf_range(-1, 1) * shake * 0.06
+	player.camera.v_offset = randf_range(-1, 1) * shake * 0.06
 	_update_lightning(delta)
 	if state == "play" or state == "ending":
 		_update_lamp(delta)
 		_update_ships(delta)
+		if is_instance_valid(ghost):
+			ghost.tick(delta, t, storm, null)
 		if state == "play":
 			_update_stalker(delta)
 			_update_story(delta)
@@ -682,13 +722,16 @@ func _update_lamp(delta: float) -> void:
 			lamp_dir = lamp_dir.slerp(want, minf(1.0, LAMP_TURN * delta / ang)).normalized()
 	lamp_pivot.look_at(LAMP + lamp_dir, Vector3.UP)
 	# The light gutters when it is near.
-	var gutter := randf_range(0.2, 1.0) if stalker.active and randf() < 0.25 else 1.0
-	spot.light_energy = 40.0 * gutter
-	lamp_omni.light_energy = 3.0 * gutter
+	var gutter := randf_range(0.1, 1.0) if stalker.active and randf() < 0.2 + stalker.closeness * 0.6 else 1.0
+	spot.light_energy = 40.0 * gutter * lamp_power
+	lamp_omni.light_energy = 3.0 * gutter * maxf(lamp_power, 0.15)
+	cone.visible = lamp_power * gutter > 0.4
 
 
 func beam_spot() -> Variant:
 	if lamp_dir.y > -0.01:
+		return null
+	if lamp_power < 0.4:
 		return null
 	var p := LAMP + lamp_dir * (-LAMP.y / lamp_dir.y)
 	return p if p.length() < BEAM_REACH else null
@@ -773,6 +816,8 @@ func _resolved(list: Array) -> bool:
 func _start_chapter(i: int) -> void:
 	chapter = i
 	chapter_time = 0.0
+	story_flag = false
+	story_mark = -1.0
 	checkpoint = HORN if i == GUIDE else i  # a restart needs its boat spawned again
 	match i:
 		LAMP_CH:
@@ -784,11 +829,16 @@ func _start_chapter(i: int) -> void:
 			set_objective("Find the boat in the dark")
 		GUIDE:
 			set_objective("Lead the %s past the rocks to the green buoy" % chapter_ships[0].ship_name)
-		DOOR:
+		BELL:
 			set_objective("")
-			say("Below me, the stair door opened.")
-			say("Nobody else has a key.")
-			get_tree().create_timer(2.0).timeout.connect(_stalker_visit)
+			for k in 3:
+				get_tree().create_timer(2.5 + k * 0.7).timeout.connect(_door_sound.bind("bell", 2.1, -4.0))
+			say("Three rings on the keeper's bell, down in the watch room.")
+			say("Tom's old signal. It means: come down.")
+			say("There is nobody in the tower but me.")
+		DOOR:
+			set_objective("Go back to the lamp")
+			say("Wet footprints on the stairs. Going up. None coming down.")
 		TWO:
 			stalker_enabled = true
 			stalker_timer = 40.0
@@ -796,11 +846,31 @@ func _start_chapter(i: int) -> void:
 			chapter_ships = [_spawn_ship(-1.0), _spawn_ship(0.5)]
 			say("Two more horns. Close together.")
 			set_objective("Bring both boats home through the Teeth")
+		WATCHER:
+			stalker_enabled = false
+			var a := atan2(player.position.x, player.position.z)
+			var r := 20.0 if land_h(sin(a) * 20.0, cos(a) * 20.0) > 1.0 else 16.0
+			watcher.position = Vector3(sin(a) * r, land_h(sin(a) * r, cos(a) * r) - 0.2, cos(a) * r)
+			watcher.look_at(Vector3(0, watcher.position.y, 0), Vector3.UP)
+			watcher.find_child("Head", true, false).rotation = Vector3(0.95, 0, 0.2)
+			watcher.visible = true
+			say("I could feel someone looking up at me.")
+			set_objective("Look down over the railing")
+		WIND:
+			say("The beam stuttered. The lens was slowing.")
+			say("Tom would have wound the clockwork at midnight. Tom was not here.")
+			set_objective("Wind the lens clockwork: hold E at the west wall")
 		SEA_CH:
 			stalker_enabled = false
 			lightning_timer = 3.0
 			say("The storm was right on top of us now.")
 			set_objective("Watch the sea when the lightning comes")
+		GHOST:
+			stalker_enabled = true
+			stalker_timer = 35.0
+			_spawn_ghost()
+			say("A green lantern, out past the Teeth. No boat in Saltmoor carries a green masthead light.")
+			set_objective("Put the light on the boat with the green lantern")
 		DAWN:
 			stalker_enabled = true
 			stalker_timer = 25.0
@@ -808,6 +878,22 @@ func _start_chapter(i: int) -> void:
 			say("It is waiting for the lamp to go out.")
 			say("Then it will not have to wait any more.")
 			set_objective("Keep the light burning until dawn")
+
+
+func _door_sound(sound: String, pitch: float, db: float) -> void:
+	door_audio.stream = Sfx.get_sound(sound)
+	door_audio.pitch_scale = pitch
+	door_audio.volume_db = db
+	door_audio.play()
+
+
+func _player_flat() -> Vector2:
+	return Vector2(player.position.x, player.position.z)
+
+
+func _looking_at(p: Vector3, cos_limit: float) -> bool:
+	var cam: Camera3D = player.camera
+	return -cam.global_transform.basis.z.dot((p - cam.global_position).normalized()) > cos_limit
 
 
 func _update_story(delta: float) -> void:
@@ -824,19 +910,82 @@ func _update_story(delta: float) -> void:
 				_start_chapter(GUIDE)
 		GUIDE:
 			if _resolved(chapter_ships):
+				_start_chapter(BELL)
+		BELL:
+			if chapter_time > 7.0 and objective.text == "" and story_mark < 0.0:
+				set_objective("Go to the stair door")
+			if story_mark < 0.0 and chapter_time > 5.0 and _player_flat().distance_to(DOOR_POS) < 1.4:
+				story_mark = chapter_time
+				set_objective("")
+				for k in 3:
+					get_tree().create_timer(0.3 + k * 0.45).timeout.connect(_door_sound.bind("knock", 1.0, 4.0))
+				get_tree().create_timer(2.4).timeout.connect(func():
+					_door_sound("creak", 0.8, 0.0)
+					create_tween().tween_property(door, "rotation:y", deg_to_rad(35.0), 2.5))
+			if story_mark > 0.0 and chapter_time > story_mark + 7.0:
+				_door_sound("crash", 1.6, -2.0)
+				create_tween().tween_property(door, "rotation:y", 0.0, 0.12)
+				shake = 0.5
 				_start_chapter(DOOR)
 		DOOR:
-			if stalker.active and objective.text == "":
+			# It waits until your back is turned to the door.
+			var away := absf(wrapf(atan2(player.position.x, player.position.z), -PI, PI)) > 2.2
+			if not story_flag and away and chapter_time > 3.0:
+				story_flag = true
+				_stalker_visit()
+			if stalker.active and objective.text != "Find what came through the door. Do not look away":
 				set_objective("Find what came through the door. Do not look away")
 		TWO:
 			if _resolved(chapter_ships):
+				_start_chapter(WATCHER)
+		WATCHER:
+			if not story_flag and watcher.visible and _looking_at(watcher.position + Vector3(0, 1.8, 0), 0.985):
+				lit_time += delta
+				if lit_time > 0.5:
+					story_flag = true
+					story_mark = chapter_time
+					flashes.assign([Vector2(t, 1.0), Vector2(t + 0.15, 0.7)])
+					thunder.play()
+					watcher.visible = false
+					say("It was Tom. He was smiling up at me.")
+					say("Nobody smiles like that with water in their lungs.")
+			if story_flag and chapter_time > story_mark + 7.0:
+				_start_chapter(WIND)
+		WIND:
+			if wind < 1.0:
+				lamp_power = maxf(0.05 + wind * 0.95, 1.0 - chapter_time / 5.0)
+			var at_crank := _player_flat().distance_to(CRANK_POS) < 1.1
+			if at_crank and Input.is_physical_key_pressed(KEY_E) and wind < 1.0 and chapter_time > 3.0:
+				wind = minf(wind + delta / 7.0, 1.0)
+				crank.rotation.x -= delta * 4.0
+				if fmod(wind * 7.0, 0.9) < delta:
+					_door_sound("creak", 1.4, -10.0)
+			if wind > 0.3 and not story_flag:
+				story_flag = true
+				_stalker_visit()
+			if wind >= 1.0 and story_mark < 0.0:
+				story_mark = chapter_time
+				lamp_power = 1.0
+				say("The weights caught. The lens turned, and the beam went out over the water again.")
+			if story_mark > 0.0 and chapter_time > story_mark + 4.0 and not stalker.active:
 				_start_chapter(SEA_CH)
 		SEA_CH:
-			if giant.visible:
-				var cam: Camera3D = player.camera
-				var to := (giant.position + Vector3(0, 210, 0) - cam.global_position).normalized()
-				if -cam.global_transform.basis.z.dot(to) > 0.75:
-					say("Something was standing in the sea. Taller than the light.")
+			if giant.visible and _looking_at(giant.position + Vector3(0, 210, 0), 0.75):
+				say("Something was standing in the sea. Taller than the light.")
+				_start_chapter(GHOST)
+		GHOST:
+			if story_mark < 0.0:
+				var spot: Variant = beam_spot()
+				if spot != null and ghost.position.distance_to(spot) < 45.0:
+					lit_time += delta
+				if lit_time > 1.5:
+					story_mark = chapter_time
+					_reveal_ghost()
+				elif Vector2(ghost.position.x, ghost.position.z).length() < 70.0:
+					ghost.queue_free()
+					say("It went into the rocks without a sound. Then the green light was out on the sea again, further off.")
+					_spawn_ghost()
+			elif chapter_time > story_mark + 14.0:
 					_start_chapter(DAWN)
 		DAWN:
 			spawn_timer -= delta
@@ -850,14 +999,45 @@ func _update_story(delta: float) -> void:
 				var tally := "Every boat that came in that night came home." if lost == 0 \
 					else "Not every boat came home. The ones that did not are still out on the Teeth, standing."
 				_end("DAWN", "The storm blew itself out a little after five.\n" + tally + "\n\n"
-					+ "Nobody could explain the wet footprints\nthat went up the stairs, and did not come down.", 2.0, true)
+					+ "They never found Tom Ashe.\nNobody could explain the wet footprints\nthat went up the stairs, and did not come down.", 2.0, true)
+
+
+func _spawn_ghost() -> void:
+	lit_time = 0.0
+	ghost = Ship.new()
+	ghost.ghost = true
+	ghost.ship_name = "Endeavour"
+	var a := rng.randf_range(-0.9, 0.3)
+	ghost.position = Vector3(sin(a) * 380.0, 0, -cos(a) * 380.0)
+	ghost.heading = atan2(ghost.position.x, ghost.position.z)
+	ghost.speed = 6.5
+	add_child(ghost)
+
+
+func _reveal_ghost() -> void:
+	ghost.lights_out()
+	ghost.speed = 0.0
+	var pale := Build.mat(Color(0.42, 0.45, 0.42), 0.6)
+	for z in [-4.0, -1.0, 1.5, 5.0]:
+		var f := Build.figure(pale, Build.mat(Color.BLACK), 0.9)
+		f.position = Vector3(randf_range(-0.8, 0.8), 1.5, z)
+		f.rotation.y = PI  # facing the bow, towards the light
+		f.find_child("Head", true, false).rotation = Vector3(0.7, 0, 0)
+		ghost.add_child(f)
+	ghost.play("wail", 4.0)
+	dread = minf(dread + 0.5, 1.0)
+	say("The Endeavour. Lost on the Teeth with all hands, in 1861.")
+	say("Tom's brother was her mate. They were all on deck, looking up at the light.")
+	say("Then the sea took her again.")
+	get_tree().create_timer(6.0).timeout.connect(func():
+		if is_instance_valid(ghost):
+			ghost.state = Ship.WRECKED)
 
 
 func _stalker_visit() -> void:
 	if state != "play" or stalker.active:
 		return
-	door_audio.stream = Sfx.get_sound("creak")
-	door_audio.play()
+	_door_sound("creak", 1.0, 0.0)
 	create_tween().tween_property(door, "rotation:y", deg_to_rad(105.0), 1.6).set_trans(Tween.TRANS_SINE)
 	get_tree().create_timer(1.5).timeout.connect(func():
 		if state == "play":
@@ -877,10 +1057,10 @@ func _update_stalker(delta: float) -> void:
 func _on_banished() -> void:
 	if chapter == DOOR:
 		_start_chapter(TWO)
+	shake = 0.3
 	dread = maxf(dread - 0.2, 0.0)
 	create_tween().tween_property(door, "rotation:y", 0.0, 0.4)
-	door_audio.stream = Sfx.get_sound("step")
-	door_audio.play()
+	_door_sound("step", 0.7, 0.0)
 
 
 func _on_caught() -> void:
@@ -889,10 +1069,12 @@ func _on_caught() -> void:
 	var cam: Camera3D = player.camera
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0
-	stalker.visible = true
-	stalker.global_position = cam.global_position + fwd.normalized() * 0.55 - Vector3(0, 2.2, 0)
+	stalker.lunge()
+	stalker.global_position = cam.global_position + fwd.normalized() * 1.4 - Vector3(0, 2.35, 0)
 	stalker.look_at(Vector3(cam.global_position.x, stalker.global_position.y, cam.global_position.z), Vector3.UP)
+	create_tween().tween_property(stalker, "global_position", cam.global_position + fwd.normalized() * 0.45 - Vector3(0, 2.35, 0), 0.12)
 	player.pitch = 0.0
+	shake = 1.0
 	sting.play()
 	post_mat.set_shader_parameter("red", 0.35)
 	_end("", "Something came up the stairs.", 1.2)
@@ -948,7 +1130,7 @@ func _update_lightning(delta: float) -> void:
 
 
 func _update_dread(delta: float) -> void:
-	var floor_level := 0.08 * lost + (0.55 if stalker.active else 0.0)
+	var floor_level := 0.08 * lost + (0.35 + stalker.closeness * 0.6 if stalker.active else 0.0) + (0.3 if lamp_power < 0.4 else 0.0)
 	dread = move_toward(dread, floor_level, delta * (0.25 if floor_level > dread else 0.04))
 	post_mat.set_shader_parameter("dread", dread)
 	heart.volume_db = lerpf(-50.0, -2.0, sqrt(dread))

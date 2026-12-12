@@ -180,6 +180,7 @@ static func figure(body_mat: Material, eye_mat: Material, scale := 1.0) -> Node3
 		root.add_child(leg)
 		var arm := mesh(capsule(0.055, 1.25), body_mat, Vector3(0.27 * side, 1.38, 0.05))
 		arm.rotation.z = 0.08 * side
+		arm.name = "ArmL" if side < 0.0 else "ArmR"
 		body.add_child(arm)
 	var head := Node3D.new()
 	head.name = "Head"

@@ -11,7 +11,7 @@ static func get_sound(sound_name: String) -> AudioStreamWAV:
 		var gen := {
 			"wind": _wind, "rain": _rain, "surf": _surf, "thunder": _thunder, "horn": _horn,
 			"crash": _crash, "wail": _wail, "bell": _bell, "heartbeat": _heartbeat,
-			"whisper": _whisper, "creak": _creak, "step": _step, "scare": _scare, "hiss": _hiss,
+			"whisper": _whisper, "creak": _creak, "step": _step, "scare": _scare, "hiss": _hiss, "knock": _knock,
 		}
 		_cache[sound_name] = (gen[sound_name] as Callable).call()
 	return _cache[sound_name]
@@ -247,4 +247,14 @@ static func _hiss() -> AudioStreamWAV:
 		var x := _n()
 		lp += _a(2500.0) * (x - lp)
 		s[i] = (x - lp) * smoothstep(0.0, 0.15, t) * exp(-t * 3.0) * 0.9
+	return _wav(s)
+
+
+static func _knock() -> AudioStreamWAV:  # a fist on wood, from the other side
+	var s := _buf(0.4)
+	var lp := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		lp += _a(600.0) * (_n() - lp)
+		s[i] = (lp * 2.0 + sin(TAU * 72.0 * t) * 0.9) * exp(-t * 22.0)
 	return _wav(s)
