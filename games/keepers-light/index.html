@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Keeper's Light</title>
+<meta name="claude:search" content="Keeper's Light is a small arcade game where you swing a lighthouse beam across a stormy night sea. Boats only see where they are going while your light is on them, so you sweep the beam to guide them past hidden rocks into the harbour. It looks like a moonless harbour in the rain with a red and white lighthouse, glowing lanterns and foaming reefs. Similar to traffic-control and shepherding arcade games.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Alegreya+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a1626;--ink:#e8eef6;--dim:#9fb2c8;--lamp:#ffd36b;--red:#e5484d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(120% 80% at 50% 0%,#14304f 0%,var(--bg) 60%) fixed;color:var(--ink);font:16px/1.55 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+main{max-width:1000px;margin:0 auto;padding:16px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){main{grid-template-columns:minmax(0,520px) minmax(0,1fr);align-items:start;padding-top:32px}}
+h1{font:400 clamp(34px,6vw,52px)/1.05 "IM Fell English SC",Georgia,serif;margin:0 0 8px;color:var(--lamp)}
+p{margin:0 0 12px;max-width:62ch;color:var(--dim)}
+b{color:var(--ink)}
+.frame{position:relative;border:6px solid #3a2c1c;border-radius:14px;box-shadow:0 0 0 2px #b08a4a,0 20px 60px #000a;background:#000;overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:auto;aspect-ratio:3/4;cursor:crosshair}
+.opts{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:22px;background:#ffffff12;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--lamp)}
+label:focus-within{outline:2px solid var(--lamp)}
+.stats{display:flex;gap:28px;margin-top:8px}
+.stats div{font:400 36px/1 "IM Fell English SC",serif;color:var(--lamp)}
+.stats span{display:block;font:14px "Alegreya Sans",sans-serif;color:var(--dim)}
+</style>
+</head>
+<body>
+<main>
+  <div class="frame"><canvas id="c" width="480" height="640" aria-label="Game: aim the lighthouse beam with the mouse, a finger or the arrow keys"></canvas></div>
+  <section>
+    <h1>Keeper's Light</h1>
+    <p>A storm has put out every harbour lamp but yours. Fishing boats are coming in blind.</p>
+    <p><b>A boat only steers while your beam is on it.</b> In the dark it drifts with the swell, straight onto the reefs. Sweep the light from boat to boat and bring them home through the harbour mouth.</p>
+    <p><b>Aim:</b> move the mouse or drag a finger, or hold ← →. <b>Pause:</b> P. Three wrecks and the harbour closes. Boats brought home in a row raise your multiplier.</p>
+    <div class="opts">
+      <label><input type="checkbox" id="shake" checked> Screen shake</label>
+      <label><input type="checkbox" id="flash"> Reduce flashing</label>
+      <label><input type="checkbox" id="snd" checked> Sound</label>
+    </div>
+    <div class="stats"><div id="best">0<span>best night</span></div><div id="last">–<span>last night</span></div></div>
+  </section>
+</main>
+<script>
+{
+const W=480,H=640,LH={x:352,y:574},MOUTH={x1:196,x2:276,y:612},HOME={x:236,y:640};
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const dark=document.createElement('canvas');dark.width=W;dark.height=H;const dctx=dark.getContext('2d');
+const $=id=>document.getElementById(id);
+const opt={shake:$('shake'),flash:$('flash'),snd:$('snd')};
+if(matchMedia('(prefers-reduced-motion: reduce)').matches)opt.shake.checked=false;
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let best=+store.get('keepers-light-best')||0;$('best').firstChild.nodeValue=best;
+
+// ---- juice: trauma shake, hit-stop, flash, pops. Uses real time so it never freezes mid-shake.
+const juice={trauma:0,decay:1.4,t:0,stopUntil:0,flash:0,flashTimes:[],
+  addTrauma(a){this.trauma=Math.min(1,this.trauma+a)},
+  hitStop(now,d){this.stopUntil=Math.max(this.stopUntil,now+d)}, // overlapping stops: the later end wins
+  timeScale(now){return now<this.stopUntil?0.05:1},
+  doFlash(now,a){this.flashTimes=this.flashTimes.filter(t=>now-t<1);if(this.flashTimes.length>=3)return;this.flashTimes.push(now);this.flash=Math.max(this.flash,a)}, // WCAG 2.3.1: max 3/s
+  update(rdt){this.trauma=Math.max(0,this.trauma-this.decay*rdt);this.flash=Math.max(0,this.flash-rdt*2.5);this.t+=rdt*30},
+  offset(){const s=this.trauma*this.trauma*(opt.shake.checked?1:0);return{x:14*s*Math.sin(this.t*1.7),y:10*s*Math.sin(this.t*2.3),r:0.03*s*Math.sin(this.t*1.1)}}};
+const backOut=t=>{const c=1.70158;return 1+(c+1)*(t-1)**3+c*(t-1)**2};
+
+// ---- sound
+let ac=null;
+function tone(f,d,type='sine',v=0.15,slide=0){if(!ac||!opt.snd.checked)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(f*slide,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(0.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}
+function crash(){if(!ac||!opt.snd.checked)return;const n=ac.sampleRate*0.5,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**2;const s=ac.createBufferSource(),g=ac.createGain();g.gain.value=0.5;s.buffer=b;s.connect(g).connect(ac.destination);s.start();tone(70,0.4,'triangle',0.3,0.5)}
+const chime=m=>{tone(660*m,0.25);setTimeout(()=>tone(990*m,0.35),90)};
+
+// ---- world
+let st,beam=-Math.PI/2,aimKey=0,pointer=null,state='title',paused=false;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function makeRocks(){
+  const rocks=[];let tries=0;
+  while(rocks.length<9&&tries++<500){
+    const r={x:rnd(30,W-30),y:rnd(140,540),r:rnd(10,22)};
+    if(Math.hypot(r.x-HOME.x,r.y-HOME.y)<120||Math.hypot(r.x-LH.x,r.y-LH.y)<90)continue; // keep the approach to the mouth open
+    if(rocks.some(o=>Math.hypot(o.x-r.x,o.y-r.y)<o.r+r.r+38))continue;
+    r.pts=Array.from({length:9},(_,i)=>{const a=i/9*Math.PI*2;return[Math.cos(a)*r.r*rnd(0.7,1.15),Math.sin(a)*r.r*rnd(0.7,1.15)]});
+    rocks.push(r)}
+  return rocks}
+function reset(){st={boats:[],rocks:makeRocks(),parts:[],pops:[],score:0,combo:0,lives:3,time:0,spawn:1.5,night:0}}
+reset();
+function spawnBoat(){
+  const x=rnd(40,W-40);
+  st.boats.push({x,y:-14,a:Math.PI/2+rnd(-0.5,0.5),v:rnd(22,30)+st.time*0.12,lit:0,seed:rnd(0,99),trail:[]});
+  tone(110,0.6,'sawtooth',0.03,0.9)}
+const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+function inBeam(x,y){const d=Math.hypot(x-LH.x,y-LH.y);return d<560&&Math.abs(angDiff(Math.atan2(y-LH.y,x-LH.x),beam))<0.26+12/Math.max(d,1)}
+
+function burst(x,y,n,col,sp){for(let i=0;i<n;i++){const a=rnd(0,Math.PI*2),s=rnd(sp*0.3,sp);st.parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rnd(0.5,1.1),max:1.1,col})}}
+function pop(x,y,text,col){st.pops.push({x,y,text,col,age:0})}
+
+function wreck(b,now){
+  b.dead=true;st.lives--;st.combo=0;
+  burst(b.x,b.y,32,'#d9a066',140);burst(b.x,b.y,14,'#ffffff',90);
+  juice.addTrauma(0.8);juice.hitStop(now,0.12);juice.doFlash(now,0.45);crash();
+  pop(b.x,b.y-12,'wrecked','#ff8a8a');
+  if(st.lives<=0)endNight()}
+function dock(b,now){
+  b.dead=true;st.combo++;const m=Math.min(st.combo,5);st.score+=m;
+  burst(b.x,MOUTH.y,10,'#ffd36b',70);juice.addTrauma(0.15);chime(1+m*0.06);
+  pop(b.x,MOUTH.y-16,'+'+m+(m>1?'  ×'+m:''),'#ffd36b')}
+function endNight(){
+  state='over';$('last').firstChild.nodeValue=st.score;
+  if(st.score>best){best=st.score;store.set('keepers-light-best',best);$('best').firstChild.nodeValue=best}}
+
+function update(dt,now){
+  st.time+=dt;
+  if((st.spawn-=dt)<=0){spawnBoat();st.spawn=Math.max(1.4,4.2-st.time*0.025)*rnd(0.8,1.2)}
+  const swell=0.14+Math.min(st.time/300,0.4); // the storm builds through the night
+  for(const b of st.boats){
+    const lit=inBeam(b.x,b.y);b.lit=lit?Math.min(1,b.lit+dt*4):Math.max(0,b.lit-dt*2);
+    if(lit){
+      let dx=HOME.x-b.x,dy=HOME.y-b.y,dl=Math.hypot(dx,dy);dx/=dl;dy/=dl;
+      // push out and slide around, so a reef dead ahead can't cancel the course home
+      for(const r of st.rocks){const rx=b.x-r.x,ry=b.y-r.y,d=Math.hypot(rx,ry);if(d<r.r+60){const k=(r.r+60-d)/40,sg=(-ry*dx+rx*dy)>=0?1:-1;dx+=(rx*0.6-ry*sg*1.2)/d*k;dy+=(ry*0.6+rx*sg*1.2)/d*k}}
+      b.a+=Math.max(-2.4*dt,Math.min(2.4*dt,angDiff(Math.atan2(dy,dx),b.a)))
+    }else b.a+=Math.sin(st.time*0.9+b.seed)*swell*dt+Math.sin(st.time*2.3+b.seed*3)*swell*0.6*dt;
+    const sp=b.v*(lit?1.15:1);b.x+=Math.cos(b.a)*sp*dt;b.y+=Math.sin(b.a)*sp*dt;
+    if((b.tt=(b.tt||0)+dt)>0.12){b.tt=0;b.trail.push([b.x,b.y]);if(b.trail.length>14)b.trail.shift()}
+    for(const r of st.rocks)if(Math.hypot(b.x-r.x,b.y-r.y)<r.r+6){wreck(b,now);break}
+    if(b.dead)continue;
+    if(b.y>MOUTH.y){(b.x>MOUTH.x1&&b.x<MOUTH.x2)?dock(b,now):wreck(b,now)}
+    else if(b.x<-24||b.x>W+24||b.y<-40){b.dead=true;st.combo=0;pop(Math.max(30,Math.min(W-30,b.x)),Math.max(30,b.y),'lost at sea','#9fb2c8')}
+  }
+  st.boats=st.boats.filter(b=>!b.dead);
+  for(const p of st.parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=0.96;p.vy*=0.96;p.life-=dt}
+  st.parts=st.parts.filter(p=>p.life>0)}
+
+// ---- drawing
+const rain=Array.from({length:90},()=>({x:rnd(0,W),y:rnd(0,H),s:rnd(380,560)}));
+function draw(rdt){
+  const o=juice.offset();
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  ctx.translate(W/2+o.x,H/2+o.y);ctx.rotate(o.r);ctx.translate(-W/2,-H/2);
+  // sea
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0c2440');g.addColorStop(1,'#123a5c');ctx.fillStyle=g;ctx.fillRect(-20,-20,W+40,H+40);
+  ctx.strokeStyle='#ffffff14';ctx.lineWidth=1.5;
+  for(let y=10;y<H;y+=26){ctx.beginPath();for(let x=-20;x<=W+20;x+=12)ctx.lineTo(x,y+Math.sin(x*0.04+st.time*1.4+y)*3);ctx.stroke()}
+  // rocks
+  for(const r of st.rocks){
+    ctx.save();ctx.translate(r.x,r.y);ctx.fillStyle='#2b2f36';ctx.strokeStyle='#4b525c';ctx.lineWidth=2;
+    ctx.beginPath();r.pts.forEach(p=>ctx.lineTo(p[0],p[1]));ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}
+  // shore with harbour mouth
+  ctx.fillStyle='#1c2a1f';ctx.beginPath();ctx.moveTo(-20,H+20);ctx.lineTo(-20,MOUTH.y+4);ctx.lineTo(MOUTH.x1,MOUTH.y);ctx.lineTo(MOUTH.x1,H+20);ctx.fill();
+  ctx.beginPath();ctx.moveTo(MOUTH.x2,H+20);ctx.lineTo(MOUTH.x2,MOUTH.y);ctx.lineTo(LH.x-30,MOUTH.y-22);ctx.lineTo(LH.x+40,MOUTH.y-26);ctx.lineTo(W+20,MOUTH.y+2);ctx.lineTo(W+20,H+20);ctx.fill();
+  ctx.fillStyle='#6b5134';ctx.fillRect(MOUTH.x1-6,MOUTH.y-6,8,40);ctx.fillRect(MOUTH.x2-2,MOUTH.y-6,8,40);
+  // boats
+  for(const b of st.boats){
+    ctx.strokeStyle=`rgba(255,255,255,${0.25*b.lit})`;ctx.lineWidth=2;ctx.beginPath();b.trail.forEach(p=>ctx.lineTo(p[0],p[1]));ctx.lineTo(b.x,b.y);ctx.stroke();
+    ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.a);
+    ctx.fillStyle='#c9b48a';ctx.beginPath();ctx.moveTo(11,0);ctx.quadraticCurveTo(4,-6,-9,-5);ctx.lineTo(-9,5);ctx.quadraticCurveTo(4,6,11,0);ctx.fill();
+    ctx.fillStyle='#7a3b2e';ctx.fillRect(-5,-3,6,6);ctx.restore()}
+  // darkness with the beam cut out
+  dctx.globalCompositeOperation='source-over';dctx.clearRect(0,0,W,H);dctx.fillStyle='rgba(2,6,16,0.8)';dctx.fillRect(0,0,W,H);
+  dctx.globalCompositeOperation='destination-out';
+  const bg=dctx.createRadialGradient(LH.x,LH.y,10,LH.x,LH.y,560);bg.addColorStop(0,'#000');bg.addColorStop(0.75,'rgba(0,0,0,.85)');bg.addColorStop(1,'rgba(0,0,0,0)');
+  dctx.fillStyle=bg;dctx.beginPath();dctx.moveTo(LH.x,LH.y-34);dctx.arc(LH.x,LH.y-34,600,beam-0.26,beam+0.26);dctx.fill();
+  const hg=dctx.createRadialGradient(LH.x,LH.y-30,0,LH.x,LH.y-30,70);hg.addColorStop(0,'rgba(0,0,0,.8)');hg.addColorStop(1,'rgba(0,0,0,0)');dctx.fillStyle=hg;dctx.fillRect(0,0,W,H);
+  ctx.drawImage(dark,0,0);
+  // warm beam glow on top
+  ctx.globalCompositeOperation='lighter';
+  const lg=ctx.createRadialGradient(LH.x,LH.y-34,0,LH.x,LH.y-34,560);lg.addColorStop(0,'rgba(255,211,107,.45)');lg.addColorStop(1,'rgba(255,211,107,0)');
+  ctx.fillStyle=lg;ctx.beginPath();ctx.moveTo(LH.x,LH.y-34);ctx.arc(LH.x,LH.y-34,600,beam-0.26,beam+0.26);ctx.fill();
+  ctx.globalCompositeOperation='source-over';
+  // reef foam: faint clues in the dark
+  for(const r of st.rocks){ctx.strokeStyle=`rgba(220,235,255,${0.12+0.06*Math.sin(st.time*2+r.x)})`;ctx.lineWidth=2;ctx.beginPath();ctx.arc(r.x,r.y,r.r+5+Math.sin(st.time*1.5+r.y)*2,0,Math.PI*2);ctx.stroke()}
+  // lanterns always show
+  for(const b of st.boats){const lx=b.x+Math.cos(b.a)*-2,ly=b.y+Math.sin(b.a)*-2;
+    const lg2=ctx.createRadialGradient(lx,ly,0,lx,ly,14);lg2.addColorStop(0,'rgba(255,190,90,.9)');lg2.addColorStop(1,'rgba(255,190,90,0)');ctx.fillStyle=lg2;ctx.fillRect(lx-14,ly-14,28,28)}
+  for(const [x,c] of [[MOUTH.x1-2,'255,70,70'],[MOUTH.x2+2,'80,230,120']]){const h=ctx.createRadialGradient(x,MOUTH.y-8,0,x,MOUTH.y-8,16);h.addColorStop(0,'rgba('+c+',1)');h.addColorStop(1,'rgba('+c+',0)');ctx.fillStyle=h;ctx.fillRect(x-16,MOUTH.y-24,32,32)} // harbour mouth lights
+  // lighthouse
+  ctx.save();ctx.translate(LH.x,LH.y);
+  ctx.fillStyle='#eee';ctx.beginPath();ctx.moveTo(-12,0);ctx.lineTo(-8,-30);ctx.lineTo(8,-30);ctx.lineTo(12,0);ctx.fill();
+  ctx.fillStyle='#e5484d';ctx.fillRect(-11,-10,22,6);ctx.fillRect(-9.5,-22,19,6);
+  ctx.fillStyle='#333';ctx.fillRect(-10,-32,20,3);ctx.fillStyle='#ffd36b';ctx.fillRect(-6,-40,12,8);ctx.fillStyle='#e5484d';ctx.beginPath();ctx.moveTo(-8,-40);ctx.lineTo(0,-48);ctx.lineTo(8,-40);ctx.fill();
+  ctx.restore();
+  // rain
+  ctx.strokeStyle='rgba(180,200,230,.25)';ctx.lineWidth=1;ctx.beginPath();
+  for(const d of rain){d.y+=d.s*rdt;d.x-=d.s*0.25*rdt;if(d.y>H){d.y=-10;d.x=rnd(0,W+120)}ctx.moveTo(d.x,d.y);ctx.lineTo(d.x+3,d.y-12)}ctx.stroke();
+  // particles and pops
+  for(const p of st.parts){ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.col;ctx.fillRect(p.x-2,p.y-2,4,4)}ctx.globalAlpha=1;
+  ctx.textAlign='center';
+  for(const p of st.pops){p.age+=rdt;const t=Math.min(1,p.age/0.25),s=backOut(t);ctx.save();ctx.globalAlpha=Math.max(0,1-(p.age-0.6)/0.5);ctx.translate(p.x,p.y-p.age*24);ctx.scale(s,s);ctx.fillStyle=p.col;ctx.font='700 18px "Alegreya Sans",sans-serif';ctx.fillText(p.text,0,0);ctx.restore()}
+  st.pops=st.pops.filter(p=>p.age<1.1);
+  // flash
+  ctx.setTransform(1,0,0,1,0,0);
+  if(juice.flash>0){ctx.fillStyle=opt.flash.checked?`rgba(120,20,20,${juice.flash*0.5})`:`rgba(255,255,255,${juice.flash})`;ctx.fillRect(0,0,W,H)}
+  // HUD
+  ctx.textAlign='left';ctx.fillStyle='#ffd36b';ctx.font='26px "IM Fell English SC",serif';ctx.fillText(st.score,16,36);
+  if(st.combo>1){ctx.font='700 15px "Alegreya Sans",sans-serif';ctx.fillText('×'+Math.min(st.combo,5)+' streak',16,56)}
+  ctx.textAlign='right';ctx.font='22px serif';ctx.fillStyle='#e5484d';ctx.fillText('♥'.repeat(Math.max(0,st.lives)),W-16,34);
+  if(state!=='play'||paused){
+    ctx.fillStyle='rgba(4,10,22,.7)';ctx.fillRect(0,0,W,H);ctx.textAlign='center';ctx.fillStyle='#ffd36b';
+    ctx.font='44px "IM Fell English SC",serif';
+    ctx.fillText(paused?'Paused':state==='title'?"Keeper's Light":'The harbour closes',W/2,H/2-30);
+    ctx.fillStyle='#e8eef6';ctx.font='18px "Alegreya Sans",sans-serif';
+    if(state==='over')ctx.fillText(st.score+' brought home',W/2,H/2+6);
+    ctx.fillText(paused?'Press P to go on':'Click, tap or press Space to light the lamp',W/2,H/2+40)}
+}
+
+// ---- input
+function aimAt(e){const r=cv.getBoundingClientRect();const x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;pointer=Math.atan2(y-(LH.y-34),x-LH.x)}
+cv.addEventListener('pointermove',aimAt);
+cv.addEventListener('pointerdown',e=>{aimAt(e);start()});
+addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'||e.key==='a'){aimKey=-1;pointer=null;e.preventDefault()}
+  if(e.key==='ArrowRight'||e.key==='d'){aimKey=1;pointer=null;e.preventDefault()}
+  if(e.key==='p'&&state==='play')paused=!paused;
+  if(e.key===' '&&e.target===document.body){e.preventDefault();start()}});
+addEventListener('keyup',e=>{if(['ArrowLeft','ArrowRight','a','d'].includes(e.key))aimKey=0});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='play')paused=true});
+function start(){
+  if(!ac)try{ac=new AudioContext()}catch(e){}
+  if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});
+  if(state!=='play'){reset();state='play';paused=false}}
+
+// ---- loop
+let last=performance.now();
+function frame(now){
+  const rdt=Math.min(0.05,(now-last)/1000);last=now;
+  if(state==='play'&&!paused){
+    const ts=juice.timeScale(now/1000);
+    if(pointer!==null)beam+=angDiff(pointer,beam)*Math.min(1,rdt*14);
+    beam+=aimKey*2.2*rdt;
+    beam=Math.max(-Math.PI+0.05,Math.min(-0.05,beam)); // beam sweeps the sea, not the land
+    update(rdt*ts,now/1000)}
+  juice.update(rdt);draw(state==='play'&&!paused?rdt:0);
+  requestAnimationFrame(frame)}
+
+// ---- self-check: open with #selftest and read the console
+if(location.hash==='#selftest'){
+  const ok=(c,m)=>console.log((c?'PASS ':'FAIL ')+m);
+  juice.hitStop(10,0.12);juice.hitStop(10.03,0.06);
+  ok(juice.timeScale(10.1)===0.05,'still frozen inside the longer stop');
+  ok(juice.timeScale(10.13)===1,'time scale back to 1 after the longer stop');
+  juice.addTrauma(1);for(let i=0;i<Math.ceil(60/juice.decay);i++)juice.update(1/60);
+  ok(juice.trauma===0,'trauma reaches 0 within 1/decay seconds');
+  ok(Math.abs(backOut(1)-1)<1e-9,'pop scale ends exactly at rest');
+  let n=0;for(let i=0;i<5;i++)juice.doFlash(20+i*0.1,0.4),n=juice.flashTimes.length;
+  ok(n===3,'no more than 3 flashes a second');
+  beam=-Math.PI/2;ok(inBeam(LH.x,LH.y-200)&&!inBeam(LH.x-200,LH.y-200),'beam lights only what it points at');
+  juice.stopUntil=0;juice.flash=0;juice.flashTimes=[];juice.trauma=0;window.kl={get st(){return st}}}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
