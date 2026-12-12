@@ -473,7 +473,7 @@ func _build_actors() -> void:
 	stalker.caught.connect(_on_caught)
 	stalker.banished.connect(_on_banished)
 
-	giant = Build.figure(Build.shader_mat("res://shaders/silhouette.gdshader"), Build.shader_mat("res://shaders/silhouette.gdshader"), 80.0)
+	giant = Build.figure(Build.shader_mat("res://shaders/silhouette.gdshader"), Build.shader_mat("res://shaders/silhouette.gdshader"), 130.0)
 	giant.visible = false
 	add_child(giant)
 
@@ -814,7 +814,7 @@ func _update_lightning(delta: float) -> void:
 		if state == "play" and play_time > 40.0:
 			var a := rng.randf_range(-1.3, 1.0)
 			var dist := lerpf(900.0, 420.0, progress())
-			giant.position = Vector3(sin(a) * dist, -95.0, -cos(a) * dist)
+			giant.position = Vector3(sin(a) * dist, -150.0, -cos(a) * dist)
 			giant.look_at(Vector3(0, giant.position.y, 0), Vector3.UP)
 			giant.set_meta("armed", true)
 	flash = 0.0

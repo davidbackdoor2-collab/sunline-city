@@ -25,11 +25,18 @@ var _head: Node3D
 
 
 func _ready() -> void:
-	var body := Build.mat(Color(0.012, 0.012, 0.014), 0.15)
-	var eyes := Build.mat(Color.BLACK, 1.0, 0.0, Color(0.75, 0.85, 0.8), 2.5)
+	var body := Build.mat(Color(0.05, 0.055, 0.055), 0.12)
+	var eyes := Build.mat(Color.BLACK, 1.0, 0.0, Color(0.75, 0.9, 0.85), 7.0)
 	var fig := Build.figure(body, eyes, 1.04)
 	add_child(fig)
 	_head = fig.find_child("Head", true, false)
+	# It carries its own drowned light, just enough to make it out.
+	var cold := OmniLight3D.new()
+	cold.position = Vector3(0, 1.6, -0.9)
+	cold.light_color = Color(0.45, 0.7, 0.75)
+	cold.light_energy = 0.7
+	cold.omni_range = 3.5
+	add_child(cold)
 	_audio = AudioStreamPlayer3D.new()
 	_audio.position.y = 0.2
 	add_child(_audio)
