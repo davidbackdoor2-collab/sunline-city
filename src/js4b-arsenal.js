@@ -33,7 +33,7 @@ const canUse = i => { const w = WEAPONS[i]; return !!w && player.owned.has(w.id)
 const keyHint = i => TOUCH_UI ? 'tap SWAP' : `press <kbd>${i + 1}</kbd> or <kbd>Q</kbd>`;
 function weaponGeo(id) {
   return cgeo('wp' + id, G => {
-    const k = (c, x0, y0, z0, x1, y1, z1) => G.box(x0, y0, z0, x1, y1, z1, C(c), { bottom: true });
+    const k = (c, x0, y0, z0, x1, y1, z1) => { const i = G.uv.length; G.box(x0, y0, z0, x1, y1, z1, C(c), { bottom: true, soft: Math.min(x1 - x0, y1 - y0, z1 - z0) >= 0.05 ? 0.018 : 0 }); for (let q = i; q < G.uv.length; q += 2) G.uv[q] = 0.25; };
     switch (id) {
       case 'bat': k(0xc79a5b, -0.045, -1.5, -0.045, 0.045, -0.55, 0.045); k(0x222222, -0.05, -0.68, -0.05, 0.05, -0.56, 0.05); break;
       case 'pistol': k(0x1c1c1c, -0.035, -0.92, -0.02, 0.035, -0.56, 0.08); k(0x333333, -0.03, -0.7, -0.16, 0.03, -0.6, -0.02); break;

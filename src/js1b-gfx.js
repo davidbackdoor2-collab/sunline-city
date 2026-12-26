@@ -76,10 +76,27 @@ const PBR = (() => {
     const s = fbm(stuc, u, v), b = fbm(blot, u, v);
     return [s, 0.5 + (s - 0.5) * 0.4, 0.5 + (s - 0.5) * 0.14 + (b - 0.5) * 0.12];
   }, 1.0);
-  return { asph, tile, sand, grass, wall, on: { value: 1 } };
+  // running-bond brick, 2.4 m: 10 bricks x 30 courses, every brick its own shade; the joints are marked by high roughness
+  const brick = pbrTex(512, (u, v) => {
+    const cv = v * 30, row = Math.floor(cv), cu = u * 10 + (row % 2) * 0.5, fu = cu - Math.floor(cu), fv = cv - row, e = Math.min(Math.min(fu, 1 - fu) * 0.24, Math.min(fv, 1 - fv) * 0.08);
+    const b = smooth(0.003, 0.009, e), tone = hash(Math.floor(cu) % 10, row), f = fbm(fine, u, v);
+    return [b * 0.8 + f * 0.25 * b, b > 0.5 ? 0.42 + (f - 0.5) * 0.3 : 0.95, b > 0.5 ? 0.5 + (tone - 0.5) * 0.42 + (f - 0.5) * 0.3 : 0.52 + (f - 0.5) * 0.2];
+  }, 2.0);
+  // cast concrete, 4 m: cloudy staining, pinholes, faint board lines
+  const conc = pbrTex(256, (u, v) => {
+    const b = fbm(blot, u, v), c = fbm(clump, u, v), gr = fbm(grit, u, v), f = fbm(fine, u, v), pin = gr > 0.86 ? 1 : 0, bd = Math.abs((v * 8) % 1 - 0.5) > 0.485 ? 1 : 0;
+    return [f * 0.3 - pin * 0.7 - bd * 0.25, 0.5 + (b - 0.5) * 0.3, 0.5 + (b - 0.5) * 0.28 + (c - 0.5) * 0.18 - pin * 0.14 - bd * 0.06];
+  }, 1.5);
+  // ashlar, 3.2 m: 4 x 8 dressed blocks with recessed joints
+  const ashl = pbrTex(256, (u, v) => {
+    const cv = v * 8, row = Math.floor(cv), cu = u * 4 + (row % 2) * 0.5, fu = cu - Math.floor(cu), fv = cv - row, e = Math.min(Math.min(fu, 1 - fu) * 0.8, Math.min(fv, 1 - fv) * 0.4);
+    const b = smooth(0.006, 0.03, e), tone = hash(Math.floor(cu) % 4 + 31, row), s = fbm(stuc, u, v);
+    return [b * 0.9 + s * 0.35, 0.5 + (s - 0.5) * 0.3 + (1 - b) * 0.3, 0.5 + (tone - 0.5) * 0.2 + (s - 0.5) * 0.22 - (1 - b) * 0.25];
+  }, 2.4);
+  return { asph, tile, sand, grass, wall, brick, conc, ashl, on: { value: 1 } };
 })();
 // per-material PBR texturing, chosen by `mode`: 'ground' picks asphalt, paving, sand or grass from the vertex colour,
-// 'wall' puts plaster on walls (not on glass) and gravel on roofs, 'paint' gives road markings the asphalt grit
+// 'wall' draws whole facades (js1a-buildings.js), 'trim' puts plaster on what sticks out of them, 'paint' gives road markings the asphalt grit
 const PBR_GLSL = {
   ground: `
     float lm = dot(vColor.rgb, vec3(0.3333)), grn = vColor.g - max(vColor.r, vColor.b), sb = vColor.r - vColor.b;
@@ -90,22 +107,24 @@ const PBR_GLSL = {
     if (wS > 0.01) pbrS += texture2D(tSand, pbrP / 6.0) * wS;
     if (wG > 0.01) pbrS += texture2D(tGrass, pbrP / 2.5) * wG;
     pbrK = 1.0;`,
-  wall: `
-    float glass = 1.0 - smoothstep(0.3, 0.6, texture2D(roughnessMap, vUv).g);
-    pbrS = pbrUp > 0.5 ? texture2D(tAsph, pbrP / 3.0) : texture2D(tWall, pbrP / 2.5);
-    pbrK = 1.0 - glass;`,
+  wall: WALL_GLSL,
+  trim: `
+    pbrS = texture2D(tWall, pbrP / 2.5); pbrK = 0.8;`,
   paint: `
     pbrS = texture2D(tAsph, pbrP * 0.25); pbrS.a = mix(0.5, pbrS.a, 0.3);
     pbrK = 0.7;`,
 };
 // world-space (triplanar) grime, wear and roughness variation for big merged meshes, plus the PBR surface textures
 function addDetail(mat, amt, mode) {
+  const wall = mode === 'wall';
   mat.onBeforeCompile = sh => {
+    if (wall) { sh.uniforms.facSun = skyU.sunDir; sh.uniforms.tBrick = { value: PBR.brick }; sh.uniforms.tConc = { value: PBR.conc }; sh.uniforms.tAshl = { value: PBR.ashl }; }
     sh.uniforms.detailMap = { value: DETAIL_TEX }; sh.uniforms.detailAmt = { value: amt };
     sh.uniforms.tAsph = { value: PBR.asph }; sh.uniforms.tTile = { value: PBR.tile }; sh.uniforms.tSand = { value: PBR.sand }; sh.uniforms.tGrass = { value: PBR.grass }; sh.uniforms.tWall = { value: PBR.wall }; sh.uniforms.pbrOn = PBR.on;
     sh.uniforms.wetAmt = WET_U.wet; sh.uniforms.rainAmt = WET_U.rain; sh.uniforms.rainT = WET_U.rt; sh.uniforms.wetNight = WET_U.night;
-    sh.vertexShader = 'varying vec3 vWP;\nvarying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n  vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vWN = normalize(mat3(modelMatrix) * objectNormal);');
-    sh.fragmentShader = 'uniform sampler2D tAsph;\nuniform sampler2D tTile;\nuniform sampler2D tSand;\nuniform sampler2D tGrass;\nuniform sampler2D tWall;\nuniform float pbrOn;\nuniform sampler2D detailMap;\nuniform float detailAmt;\nuniform float wetAmt;\nuniform float rainAmt;\nuniform float rainT;\nuniform float wetNight;\nvarying vec3 vWP;\nvarying vec3 vWN;\n' + sh.fragmentShader
+    sh.vertexShader = (wall ? 'attribute vec4 fac;\nvarying vec4 vFac;\n' : '') + 'varying vec3 vWP;\nvarying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n  vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vWN = normalize(mat3(modelMatrix) * objectNormal);' + (wall ? '\n  vFac = fac;' : ''));
+    sh.fragmentShader = 'uniform sampler2D tAsph;\nuniform sampler2D tTile;\nuniform sampler2D tSand;\nuniform sampler2D tGrass;\nuniform sampler2D tWall;\nuniform float pbrOn;\nuniform sampler2D detailMap;\nuniform float detailAmt;\nuniform float wetAmt;\nuniform float rainAmt;\nuniform float rainT;\nuniform float wetNight;\nvarying vec3 vWP;\nvarying vec3 vWN;\nfloat facK, facR, facM, facS; vec3 facE;\n' + (wall ? WALL_FN : '') + sh.fragmentShader
+      .replace('#include <map_fragment>', wall ? '#ifdef USE_MAP\n  if (pbrOn < 0.5) diffuseColor *= texture2D(map, vUv);\n#endif' : '#include <map_fragment>') // Low keeps the painted windows
       .replace('#include <color_fragment>', `#include <color_fragment>
   vec3 bwt = pow(abs(vWN), vec3(4.0)); bwt /= (bwt.x + bwt.y + bwt.z + 1e-5);
   float dA = texture2D(detailMap, vWP.zy * 0.12).r * bwt.x + texture2D(detailMap, vWP.xz * 0.12).r * bwt.y + texture2D(detailMap, vWP.xy * 0.12).r * bwt.z;
@@ -122,15 +141,19 @@ function addDetail(mat, amt, mode) {
   // PBR textures, projected on the world plane the surface faces
   vec3 pbrA = abs(vWN); float pbrUp = step(0.7, pbrA.y);
   vec2 pbrP = pbrUp > 0.5 ? vWP.xz : (pbrA.x > pbrA.z ? vWP.zy : vWP.xy);
-  vec4 pbrS = vec4(0.5); float pbrK = 0.0;
+  vec4 pbrS = vec4(0.5); float pbrK = 0.0; vec3 pbrN = vWN;
+  facK = 0.0; facR = 0.9; facM = 0.0; facS = 1.0; facE = vec3(0.0);
   if (pbrOn > 0.5) {${PBR_GLSL[mode]}
   }
   diffuseColor.rgb *= mix(1.0, pbrS.a * 0.9 + 0.55, pbrK);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.75 + 0.5 * dA, detailAmt), 0.04, 1.0);\n  roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * (0.45 + 1.1 * pbrS.b), 0.04, 1.0), pbrK);\n  roughnessFactor = mix(mix(roughnessFactor, 0.3, wetK * 0.8), 0.035, pudK);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  if (facK > 0.5) roughnessFactor = facR;\n  roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.75 + 0.5 * dA, detailAmt), 0.04, 1.0);\n  roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * (0.45 + 1.1 * pbrS.b), 0.04, 1.0), pbrK);\n  roughnessFactor = mix(mix(roughnessFactor, 0.3, wetK * 0.8), 0.035, pudK);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  if (facK > 0.5) metalnessFactor = facM;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  if (facK > 0.5) totalEmissiveRadiance = emissive * facE;')
+      .replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>\n  reflectedLight.directDiffuse *= facS; reflectedLight.directSpecular *= facS;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  if (pbrK > 0.01) { // texture relief; standing water fills it in
+  if (pbrK > 0.01 || facK > 0.5) { // texture relief; standing water fills it in
     vec2 tn = (pbrS.rg * 2.0 - 1.0) * pbrK * (1.0 - pudK);
-    vec3 nW = vWN + (pbrUp > 0.5 ? vec3(tn.x, 0.0, tn.y) : (pbrA.x > pbrA.z ? vec3(0.0, tn.y, tn.x) : vec3(tn.x, tn.y, 0.0)));
+    vec3 nW = pbrN + (pbrUp > 0.5 ? vec3(tn.x, 0.0, tn.y) : (pbrA.x > pbrA.z ? vec3(0.0, tn.y, tn.x) : vec3(tn.x, tn.y, 0.0)));
     normal = normalize((viewMatrix * vec4(normalize(nW), 0.0)).xyz);
   }
   if (pudK > 0.01 && rainAmt > 0.01) {
@@ -249,9 +272,15 @@ const envScene = new THREE.Scene();
 const envGround = new THREE.Mesh(new THREE.CircleGeometry(48, 24), new THREE.MeshBasicMaterial({ color: 0x555a60 }));
 envGround.rotation.x = -Math.PI / 2; envGround.position.y = -4;
 envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), sky.material), envGround);
+// a ring of dark blocks on the horizon, so car paint and glass reflect a skyline and not bare sky
+const envCity = (() => {
+  const G = new Geo(); for (let k = 0; k < 44; k++) { const a = k / 44 * TAU, r = 34 + (k * 7 % 5) * 2, w = 1.3 + (k * 5 % 4) * 0.5, h = 1.2 + Math.pow((k * 13 % 11) / 10, 2) * 9, s = 0.75 + (k * 3 % 5) * 0.1, x = Math.cos(a) * r, z = Math.sin(a) * r; G.box(x - w, -4, z - w, x + w, h - 1, z + w, new THREE.Color(s, s, s)); }
+  return new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
+})();
+envScene.add(envCity);
 const pmrem = new THREE.PMREMGenerator(renderer);
 function refreshEnv() {
-  envGround.material.color.copy(scene.fog.color).multiplyScalar(0.45);
+  envGround.material.color.copy(scene.fog.color).multiplyScalar(0.45); envCity.material.color.copy(scene.fog.color).multiplyScalar(0.55);
   const old = GFX.envRT;
   GFX.envRT = pmrem.fromScene(envScene, 0.02);
   scene.environment = GFX.envOn ? GFX.envRT.texture : null;
@@ -259,20 +288,61 @@ function refreshEnv() {
   GFX.lastEnvH = world.hour; GFX.lastEnvT = performance.now();
 }
 
-// final pass: tone mapping, FXAA, sun rays, speed blur, grading, vignette, grain
+// screen-space ambient occlusion at half size: for each pixel, look along a few directions and see how far the surroundings
+// rise above the surface, then blur without crossing depth edges. Red = light that gets through, green = distance
+const AO_FS = `
+uniform sampler2D tDepth; uniform vec2 px; uniform float camNear; uniform float camFar; uniform float projY; uniform vec2 tanH; uniform float dirs; uniform vec2 res;
+varying vec2 vUv;
+float lin(vec2 p){ return camNear * camFar / (camFar - texture2D(tDepth, p).x * (camFar - camNear)); }
+vec3 pos(vec2 p){ p = (floor(p * res) + 0.5) / res; float L = lin(p); return vec3((p * 2.0 - 1.0) * tanH * L, -L); }
+void main(){
+  vec3 P = pos(vUv); float L = -P.z;
+  if (L > 260.0) { gl_FragColor = vec4(1.0, L, 0.0, 1.0); return; }
+  vec3 a = P - pos(vUv - vec2(px.x, 0.0)), b = pos(vUv + vec2(px.x, 0.0)) - P, c = P - pos(vUv - vec2(0.0, px.y)), d = pos(vUv + vec2(0.0, px.y)) - P;
+  vec3 N = normalize(cross(abs(a.z) < abs(b.z) ? a : b, abs(c.z) < abs(d.z) ? c : d));
+  float R = 1.5 + L * 0.018, rad = min(R * projY * 0.5 / L, 0.16), asp = px.y / px.x;
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), occ = 0.0;
+  for (int i = 0; i < 8; i++) {
+    if (float(i) >= dirs) break;
+    float an = (float(i) + j) / dirs * 6.2831853, top = 0.12; vec2 o = vec2(cos(an) / asp, sin(an)) * rad;
+    for (int k = 0; k < 4; k++) {
+      float s = (float(k) + 0.35 + 0.65 * fract(j * 7.31 + float(i) * 0.618)) / 4.0; vec2 q = vUv + o * s * s;
+      if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
+      vec3 D = pos(q) - P; float l = length(D), h = dot(D, N) / max(l, 1e-4) * clamp(1.4 - 1.4 * l * l / (R * R), 0.0, 1.0);
+      if (h > top) { occ += h - top; top = h; }
+    }
+  }
+  gl_FragColor = vec4(clamp(1.0 - occ / dirs * 1.7, 0.0, 1.0), L, 0.0, 1.0);
+}`;
+const AO_BLUR_FS = `
+uniform sampler2D tAO; uniform vec2 dir; varying vec2 vUv;
+void main(){
+  vec2 c = texture2D(tAO, vUv).rg; float s = c.r, w = 1.0;
+  for (int i = 1; i <= 3; i++) for (int k = -1; k <= 1; k += 2) { vec2 q = texture2D(tAO, vUv + dir * float(i * k)).rg; float g = exp(-float(i * i) * 0.12 - abs(q.g - c.g) / (c.g * 0.02 + 0.05)); s += q.r * g; w += g; }
+  gl_FragColor = vec4(s / w, c.g, 0.0, 1.0);
+}`;
+// final pass: ACES filmic tone mapping, FXAA, motion blur, sun rays, grading, vignette, grain
 const FINAL_FS = `
 uniform sampler2D tDiffuse; uniform vec2 res; uniform float exposure; uniform float sat; uniform float contrast; uniform vec3 tint;
-uniform float vignette; uniform float grain; uniform float time; uniform float speedBlur; uniform float rays; uniform vec2 sunUV; uniform float fxaaOn;
+uniform float vignette; uniform float grain; uniform float time; uniform float rays; uniform float mbN; uniform float mbK; uniform mat4 prevVP; uniform mat4 objInv; uniform mat4 objPrev; uniform vec3 objHalf; uniform sampler2D tAO; uniform vec2 aoPx; uniform vec2 sunUV; uniform float fxaaOn;
 uniform vec3 camPos; uniform mat4 viewProj; uniform float ssrN; uniform float wet;
 uniform sampler2D tDepth; uniform float aoN; uniform float haze; uniform float camNear; uniform float camFar; uniform float projY; uniform vec2 tanH; uniform mat3 camRot; uniform vec3 sunW; uniform vec3 sunCol;
 uniform sampler2D tShadow; uniform mat4 shadowM; uniform float volN; uniform float volK;
 uniform vec3 gLift; uniform vec3 gGamma; uniform vec3 gGain; uniform vec3 shTint; uniform vec3 hiTint; uniform float vib;
 varying vec2 vUv;
 #include <packing>
-vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// ACES filmic: into the RRT's working space, Stephen Hill's fit of the RRT + ODT curve, and back
+vec3 aces(vec3 x){
+  x = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * x / 0.6;
+  x = (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081);
+  return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * x, 0.0, 1.0);
+}
 vec3 tm(vec2 uv){ return aces(texture2D(tDiffuse, uv).rgb * exposure); }
 float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
 float lin(vec2 p){ return camNear * camFar / (camFar - texture2D(tDepth, p).x * (camFar - camNear)); } // distance along the view axis
+vec3 wpos(vec2 p, float L){ return camPos + camRot * vec3((p * 2.0 - 1.0) * tanH, -1.0) * L; }
+// the player and their car move with the camera: 1 inside that box
+float inObj(vec3 l){ vec3 q = step(abs(l - vec3(0.0, objHalf.y + 0.06, 0.0)), objHalf); return q.x * q.y * q.z; }
 void main(){
   vec2 rcp = 1.0 / res, uv = vUv;
   vec3 cM = tm(uv), col = cM;
@@ -288,6 +358,23 @@ void main(){
     vec3 b = a * 0.5 + 0.25 * (tm(uv - dir * 0.5) + tm(uv + dir * 0.5));
     float lB = lum(b);
     col = (lB < lMin || lB > lMax) ? a : b;
+  }
+  // motion blur: where was this point on screen last frame? Smear along that path; the player and their car use their own motion
+  if (mbN > 0.5) {
+    float L0 = lin(uv); vec4 P0 = vec4(wpos(uv, L0), 1.0); vec4 lp = objInv * P0; float me = inObj(lp.xyz);
+    vec4 pc = prevVP * (me > 0.5 ? objPrev * vec4(lp.xyz, 1.0) : P0);
+    vec2 vel = pc.w > 0.0 ? (uv - (pc.xy / pc.w * 0.5 + 0.5)) * mbK : vec2(0.0); float vl = length(vel); vel *= min(1.0, 0.03 / max(vl, 1e-5));
+    float pxl = length(vel * res);
+    if (pxl > 1.5) {
+      float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5, w = 1.0; vec3 acc = col;
+      for (int i = 0; i < 12; i++) {
+        if (float(i) >= mbN) break;
+        vec2 q = uv + vel * ((float(i) + 0.5 + j) / mbN - 0.5); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
+        if (inObj((objInv * vec4(wpos(q, lin(q)), 1.0)).xyz) != me) continue; // never drag the car across the road or the road across the car
+        acc += tm(q); w += 1.0;
+      }
+      col = mix(col, acc / w, smoothstep(1.5, 4.0, pxl));
+    }
   }
   if (aoN > 0.5 || haze > 0.001 || ssrN > 0.5) {
     float L = lin(uv);
@@ -325,19 +412,11 @@ void main(){
           }
         }
       }
-      // contact shadows: compare inverse depth of opposite neighbours. Flat surfaces cancel out at any angle,
-      // inside corners (wall meets ground, under cars, around people) come out darker
+      // ambient occlusion: pick the half-size samples that lie on the same surface. Bright lights keep their glow
       if (aoN > 0.5) {
-        float r = clamp(0.3 * projY * res.y / L, 3.0, 36.0), ic = 1.0 / L, occ = 0.0;
-        for (int i = 0; i < 6; i++) {
-          if (float(i) >= aoN) break;
-          float a = float(i) * 0.5236 + 0.2, s = r * (mod(float(i), 2.0) < 0.5 ? 1.0 : 0.55);
-          vec2 o = vec2(cos(a), sin(a)) * s * rcp;
-          float i1 = 1.0 / lin(uv + o), i2 = 1.0 / lin(uv - o);
-          float crease = 0.5 * (i1 + i2) / ic - 1.0;
-          occ += clamp(crease * 6.0, 0.0, 1.0) * step(L - 1.0 / max(i1, i2), 0.5 + L * 0.12); // ignore things well in front (no halos)
-        }
-        col *= 1.0 - 0.7 * occ / aoN * smoothstep(420.0, 90.0, L) * smoothstep(7.0, 12.0, L); // not right under the camera: halos round the player's legs
+        float s = 0.0, w = 0.0;
+        for (int i = 0; i < 4; i++) { vec2 a = texture2D(tAO, uv + vec2(i < 2 ? -0.5 : 0.5, i == 0 || i == 2 ? -0.5 : 0.5) * aoPx).rg; float g = exp(-abs(a.g - L) / (L * 0.02 + 0.03)) + 1e-4; s += a.r * g; w += g; }
+        col *= mix(1.0, 0.22 + 0.78 * s / w, smoothstep(260.0, 120.0, L) * (1.0 - 0.7 * smoothstep(0.75, 1.0, lum(col))));
       }
       // sun haze: distant things toward a low sun glow warm
       vec3 vd = normalize(camRot * vec3((uv * 2.0 - 1.0) * tanH, -1.0));
@@ -360,11 +439,6 @@ void main(){
     float mu = max(dot(normalize(rd), sunW), 0.0);
     vec3 sc = sunCol * (lit / volN) * (0.05 + 0.25 * pow(mu, 4.0) + 0.45 * pow(mu, 16.0)) * (1.0 - exp(-len * 0.014)) * volK;
     col += clamp(sc, 0.0, 1.0) * max(1.0 - col, 0.0); // screen blend: never washes out what is already bright
-  }
-  if (speedBlur > 0.0005) {
-    vec2 d = uv - 0.5; vec3 acc = col;
-    for (int i = 1; i <= 6; i++) acc += tm(uv - d * speedBlur * float(i) / 6.0);
-    col = mix(col, acc / 7.0, smoothstep(0.12, 0.55, length(d)));
   }
   if (rays > 0.001) {
     vec2 d = (sunUV - uv) / 20.0, asp = vec2(res.x / res.y, 1.0), pp = uv;
@@ -412,9 +486,13 @@ function createPost() {
     tDiffuse: { value: null }, res: { value: new THREE.Vector2(4, 4) }, exposure: { value: 1.2 }, sat: { value: 1.1 }, contrast: { value: 1.04 }, tint: { value: new THREE.Color(1, 1, 1) },
     tShadow: { value: null }, shadowM: { value: new THREE.Matrix4() }, volN: { value: 0 }, volK: { value: 0 },
     gLift: { value: new THREE.Vector3() }, gGamma: { value: new THREE.Vector3(1, 1, 1) }, gGain: { value: new THREE.Vector3(1, 1, 1) }, shTint: { value: new THREE.Vector3(1, 1, 1) }, hiTint: { value: new THREE.Vector3(1, 1, 1) }, vib: { value: 0 },
-    vignette: { value: 0.28 }, grain: { value: 0.022 }, time: { value: 0 }, speedBlur: { value: 0 }, rays: { value: 0 }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, fxaaOn: { value: 1 }
+    vignette: { value: 0.28 }, grain: { value: 0.022 }, time: { value: 0 }, mbN: { value: 0 }, mbK: { value: 0 }, prevVP: { value: new THREE.Matrix4() }, objInv: { value: new THREE.Matrix4() }, objPrev: { value: new THREE.Matrix4() }, objHalf: { value: new THREE.Vector3() }, tAO: { value: null }, aoPx: { value: new THREE.Vector2() }, rays: { value: 0 }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, fxaaOn: { value: 1 }
   };
   GFX.fsq = new THREE.FullScreenQuad(new THREE.ShaderMaterial({ uniforms: GFX.finalU, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: FINAL_FS }));
+  if (GFX.rt.depthTexture && HDR_OK) {
+    const u = GFX.finalU, q = (fs, un) => new THREE.FullScreenQuad(new THREE.ShaderMaterial({ uniforms: un, depthTest: false, depthWrite: false, vertexShader: GFX.fsq.material.vertexShader, fragmentShader: fs })), rt = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+    GFX.ao = { a: rt(), b: rt(), pass: q(AO_FS, { tDepth: u.tDepth, px: u.aoPx, camNear: u.camNear, camFar: u.camFar, projY: u.projY, tanH: u.tanH, dirs: u.aoN, res: u.res }), blur: q(AO_BLUR_FS, { tAO: { value: null }, dir: { value: new THREE.Vector2() } }) };
+  }
   if (THREE.UnrealBloomPass) GFX.bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.6, 1.0);
   return true;
 }
@@ -422,6 +500,7 @@ function gfxResize() {
   if (!GFX.rt) return;
   const pr = renderer.getPixelRatio(), w = Math.max(4, Math.floor(innerWidth * pr)), h = Math.max(4, Math.floor(innerHeight * pr));
   GFX.rt.setSize(w, h); GFX.finalU.res.value.set(w, h);
+  if (GFX.ao) { const aw = Math.max(2, w >> 1), ah = Math.max(2, h >> 1); GFX.ao.a.setSize(aw, ah); GFX.ao.b.setSize(aw, ah); GFX.finalU.aoPx.value.set(1 / aw, 1 / ah); }
   if (GFX.refl) {
     if (!REFL.rt) { REFL.rt = new THREE.WebGLRenderTarget(4, 4, { type: HDR_OK ? THREE.HalfFloatType : THREE.UnsignedByteType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); WATER_U.tRefl.value = REFL.rt.texture; }
     REFL.rt.setSize(Math.max(4, Math.floor(w * GFX.refl)), Math.max(4, Math.floor(h * GFX.refl)));
@@ -441,6 +520,7 @@ function applyGraphics(level) {
   const ext = GFX.shadowExt = { ultra: 75, high: 85, medium: 90, low: 90 }[level];
   Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext }); sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = level === 'ultra' || level === 'high' ? 0.7 / (2 * ext) * sm : 1; // widest penumbra 0.7 m; 1 = plain filter
   const fog = { ultra: [260, 1300], high: [210, 1050], medium: [170, 820], low: [150, 650] }[level];
   scene.fog.near = fog[0]; scene.fog.far = fog[1]; GFX.fogN = fog[0]; GFX.fogF = fog[1];
   GFX.post = level !== 'low' && !!(GFX.rt || createPost());
@@ -457,6 +537,13 @@ function renderFrame() {
   if (GFX.post && GFX.rt) {
     WATER_U.reflOn.value = GFX.refl && REFL.rt && renderReflection() ? 1 : 0;
     renderer.setRenderTarget(GFX.rt); renderer.render(scene, camera);
+    if (GFX.ao && GFX.finalU.aoN.value) {
+      const o = GFX.ao, bu = o.blur.material.uniforms, px = GFX.finalU.aoPx.value;
+      renderer.setRenderTarget(o.a); o.pass.render(renderer);
+      bu.tAO.value = o.a.texture; bu.dir.value.set(px.x, 0); renderer.setRenderTarget(o.b); o.blur.render(renderer);
+      bu.tAO.value = o.b.texture; bu.dir.value.set(0, px.y); renderer.setRenderTarget(o.a); o.blur.render(renderer);
+      GFX.finalU.tAO.value = o.a.texture;
+    }
     if (GFX.bloomOn) GFX.bloom.render(renderer, null, GFX.rt, 0, false);
     renderer.setRenderTarget(null);
     GFX.finalU.tDiffuse.value = GFX.rt.texture;
@@ -464,6 +551,19 @@ function renderFrame() {
     GFX.finalU.tShadow.value = sun.shadow.map ? sun.shadow.map.texture : null; GFX.finalU.shadowM.value = sun.shadow.matrix;
     GFX.fsq.render(renderer);
   } else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
+}
+// motion blur follows a 1/70 s shutter whatever the frame rate; off after a camera cut and for people who ask for less motion
+const MB = { t: 0, obj: null, m: new THREE.Matrix4(), calm: matchMedia('(prefers-reduced-motion: reduce)') };
+function motionBlur(U, dep, now, jump) {
+  const dt = (now - MB.t) / 1000; MB.t = now;
+  const on = dep && !jump && !MB.calm.matches && dt > 0.001 && dt < 0.2 && typeof player !== 'undefined' && GAME.state === 'play';
+  U.mbN.value = on ? { ultra: 12, high: 8, medium: 5 }[GFX.level] || 0 : 0;
+  if (typeof player === 'undefined') return;
+  const v = player.vehicle, o = v ? v.m.g : player.m && player.m.g; if (!o) { U.mbN.value = 0; return; }
+  o.updateMatrixWorld();
+  U.objPrev.value.copy(MB.obj === o ? MB.m : o.matrixWorld); U.objInv.value.copy(o.matrixWorld).invert(); MB.m.copy(o.matrixWorld); MB.obj = o;
+  if (v) U.objHalf.value.set(v.t.W / 2 + 0.35, 1.4, v.t.L / 2 + 0.35); else U.objHalf.value.set(0.7, 1.1, 0.7);
+  U.mbK.value = on ? Math.min(1.2, 0.0143 / dt) : 0;
 }
 const GRADE = {
   day: { lift: [0, 0.004, 0.012], gamma: [1, 1, 1], gain: [1.02, 1, 0.98], sh: [0.97, 1, 1.04], hi: [1.03, 1, 0.97] },
@@ -473,6 +573,7 @@ const GRADE = {
 }, _grade = { lift: [0, 0, 0], gamma: [1, 1, 1], gain: [1, 1, 1], sh: [1, 1, 1], hi: [1, 1, 1] };
 const _sv = new THREE.Vector3(), _white = new THREE.Color(1, 0.98, 0.95), _rainTint = new THREE.Color(0.93, 0.98, 1.06);
 function gfxFrame() {
+  cullBuildings();
   const now = performance.now(), n = world.night, t = now * 0.001;
   // sky, water and lights follow the time of day
   skyU.time.value = t; skyU.night.value = n;
@@ -492,9 +593,9 @@ function gfxFrame() {
   const golden = (1 - n) * (1 - smooth(0.08, 0.4, sunDir.y));
   const U = GFX.finalU;
   U.time.value = t;
-  U.exposure.value = lerp(1.0, 1.12, n) + golden * 0.06;
+  U.exposure.value = lerp(1.26, 1.38, n) + golden * 0.06; // this ACES fit needs about 1.2x the light of a plain filmic curve for the same midtones
   U.sat.value = 1.1 + golden * 0.04 - n * 0.08;
-  U.contrast.value = 1.12;
+  U.contrast.value = 1.06;
   U.tint.value.setRGB(1, 1, 1);
   // grade: neutral day, teal-and-amber golden hour, blue night with warm lamps, flat grey under cloud
   const oc0 = WEATHER.cloud * (1 - n * 0.5);
@@ -506,10 +607,8 @@ function gfxFrame() {
   U.vib.value = lerp(lerp(0.28, 0.12, n), 0.05, oc0);
   U.vignette.value = lerp(0.26, 0.38, n);
   const oc = WEATHER.cloud; U.sat.value *= 1 - 0.22 * oc; U.contrast.value -= 0.05 * oc; U.tint.value.lerp(_rainTint, oc * 0.45); U.exposure.value += oc * 0.12 * (1 - n) + WEATHER.flash * 0.8;
-  const v = typeof player !== 'undefined' ? player.vehicle : null;
-  U.speedBlur.value = v && !v.t.heli ? clamp((Math.abs(v.vf) - 24) / 40, 0, 1) * 0.022 : 0;
   const dep = !!GFX.rt.depthTexture;
-  U.aoN.value = dep ? ({ ultra: 6, high: 4 }[GFX.level] || 0) : 0;
+  U.aoN.value = GFX.ao ? ({ ultra: 8, high: 5 }[GFX.level] || 0) : 0;
   U.haze.value = dep ? (1 - n) * (1 - oc * 0.85) * (0.18 + golden * 0.32) : 0;
   camera.updateMatrixWorld(); U.camRot.value.setFromMatrix4(camera.matrixWorld);
   U.camNear.value = camera.near; U.camFar.value = camera.far; U.projY.value = camera.projectionMatrix.elements[5];
@@ -520,7 +619,9 @@ function gfxFrame() {
   U.volN.value = dep && sun.castShadow ? ({ ultra: 20, high: 12 }[GFX.level] || 0) : 0;
   if (U.volN.value) U.haze.value *= 0.45; // the shafts carry most of the haze
   U.volK.value = (1 - n) * (1 - WEATHER.cloud * 0.85) * (0.2 + golden * 0.35) * smooth(-0.02, 0.06, sunDir.y);
+  U.prevVP.value.copy(U.viewProj.value); const jump = camera.position.distanceTo(U.camPos.value) > 12;
   U.camPos.value.setFromMatrixPosition(camera.matrixWorld); U.viewProj.value.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
+  motionBlur(U, dep, now, jump);
   // sun rays when the sun is on screen
   U.rays.value = 0;
   if ((GFX.level === 'ultra' || GFX.level === 'high') && n < 0.9) {

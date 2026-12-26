@@ -10,15 +10,25 @@ const VT = {
 };
 const TRAFFIC_MIX = ['compact', 'compact', 'compact', 'sedan', 'sedan', 'sedan', 'sedan', 'pickup', 'pickup', 'van', 'taxi', 'taxi', 'sports'];
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-// wheel: tyre, dark rim well, five silver spokes and a hub, one geometry coloured per vertex
+// wheel (axis = y): turned tyre with a tread groove, polished lip, brake disc, five twin spokes, hub and nuts
 const WHEEL = (() => {
-  const parts = [[new THREE.CylinderGeometry(0.36, 0.36, 0.26, 18), 0x18181b], [new THREE.CylinderGeometry(0.235, 0.235, 0.27, 14), 0x2b2d31], [new THREE.CylinderGeometry(0.07, 0.07, 0.285, 8), 0x9ca1a8]];
-  for (let k = 0; k < 5; k++) { const s = new THREE.BoxGeometry(0.05, 0.28, 0.22); s.translate(0, 0, 0.12); s.rotateY(k * Math.PI * 2 / 5); parts.push([s, 0xc3c7cd]); }
-  const P = [], N = [], Cc = [];
-  for (const [g0, hex] of parts) { const g = g0.index ? g0.toNonIndexed() : g0, c = new THREE.Color(hex); P.push(...g.attributes.position.array); N.push(...g.attributes.normal.array); for (let i = 0; i < g.attributes.position.count; i++) Cc.push(c.r, c.g, c.b); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
-  return g;
+  const G = new Geo(), rub = C(0x17171a), groove = C(0x0a0a0b), lip = C(0xd4d8dc), dark = C(0x1d1f22), spoke = C(0xbcc1c7);
+  G.lathe([[0.238, -0.12], [0.3, -0.134], [0.342, -0.118], [0.36, -0.075], [0.36, -0.018, groove], [0.348, -0.012, groove], [0.348, 0.012, groove], [0.36, 0.018], [0.36, 0.075], [0.342, 0.118], [0.3, 0.134], [0.238, 0.12]], 22, rub);
+  for (const s of [-1, 1]) {
+    G.lathe([[0.24, s * 0.122], [0.236, s * 0.13], [0.222, s * 0.128], [0.212, s * 0.1], [0.205, s * 0.03, dark]], 22, lip);
+    G.lathe([[0.17, s * 0.045], [0.165, s * 0.05], [0.06, s * 0.05]], 18, C(0x7d8288)); // brake disc
+    G.lathe([[0.062, s * 0.09], [0.055, s * 0.122], [0.03, s * 0.13], [0.001, s * 0.13]], 10, spoke); // hub cap
+    for (let k = 0; k < 5; k++) {
+      const a = k * TAU / 5, c = Math.cos(a), d = Math.sin(a), P = (r, o, y) => [c * r - d * o, y, d * r + c * o], n = [0, s, 0];
+      for (const o of [-0.03, 0.03]) { // spokes dish inwards
+        const q = [P(0.045, o * 0.7 - 0.014, s * 0.118), P(0.045, o * 0.7 + 0.014, s * 0.118), P(0.224, o * 1.7 + 0.017, s * 0.1), P(0.224, o * 1.7 - 0.017, s * 0.1)], w = q.map(v => [v[0], v[1] - s * 0.03, v[2]]);
+        G.quadN(...q, spoke, n, n, n, n); for (const [u, v] of [[0, 3], [1, 2]]) { const m = [(u ? -d : d), 0, (u ? c : -c)]; G.quadN(q[u], q[v], w[v], w[u], spoke, m, m, m, m); }
+      }
+      G.cyl(P(0.075, 0.045, 0)[0], s > 0 ? 0.1 : -0.124, P(0.075, 0.045, 0)[2], 0.011, 0.011, 0.024, 6, lip, lip); // wheel nut
+    }
+  }
+  G.lathe([[0.206, -0.03], [0.206, 0.03]], 18, dark);
+  return G.build();
 })();
 const WHEELMAT = envMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.4 }), 0.8);
 // side profiles of the cars built as shells: heights above the wheel centre, z as a fraction of the length
@@ -55,12 +65,36 @@ function carShell(G, S, t, pc, gl, dk, part) {
       for (let k = 0; k <= 10; k++) { const a = -0.12 + k * (Math.PI + 0.24) / 10, p = [x, wr + Math.sin(a) * 0.47, wz + Math.cos(a) * 0.47]; if (prev) G.triO([x, wr, wz], prev, p, dk, [s, 0, 0]); prev = p; }
     }
   }
-  part(dk, W * 0.42, 0.13, 0.05, 0, Y(S.nose) - 0.17, f); // grille
+  part(dk, W * 0.42, 0.13, 0.05, 0, Y(S.nose) - 0.17, f); for (let k = 0; k < 3; k++) part(hdl, W * 0.41, 0.012, 0.06, 0, Y(S.nose) - 0.21 + k * 0.04, f + 0.004); // grille with bars
+  for (const s of [-1, 1]) {
+    part(C(0xb9bec4), 0.075, 0.075, 0.16, s * W * 0.3, bot + 0.03, -f + 0.02); part(C(0x0c0c0d), 0.05, 0.05, 0.02, s * W * 0.3, bot + 0.03, -f - 0.062); // exhaust tips
+    part(dk, 0.2, 0.09, 0.05, s * W * 0.36, bot + 0.2, f - 0.02); part(C(0xe9e4d4), 0.09, 0.05, 0.05, s * W * 0.36, bot + 0.2, f - 0.008); // fog lamps
+    G.quadN([s * 0.06, Y(S.hood[1]) + 0.02, hz - 0.02], [s * 0.6, Y(S.hood[1]) + 0.045, hz - 0.03], [s * 0.6, Y(S.hood[1]) + 0.06, hz - 0.055], [s * 0.06, Y(S.hood[1]) + 0.035, hz - 0.045], dk, [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]); // wipers
+    part(dk, 0.03, 0.09, L - 2.75, s * (W / 2 + 0.004), bot + 0.05, 0); // sill
+  }
+  part(pc, 0.035, 0.09, 0.17, 0, yr + 0.035, S.roof[1] * L + 0.12); // aerial fin
   part(dk, W * 0.9, 0.1, 0.1, 0, bot + 0.07, f - 0.04); part(dk, W * 0.9, 0.1, 0.1, 0, bot + 0.07, -f + 0.05); // lower lips
   const pl = C(0xeeeeea); part(pl, 0.4, 0.1, 0.02, 0, bot + 0.18, f + 0.01); part(pl, 0.4, 0.1, 0.02, 0, Y(S.tail) - 0.3, -f - 0.01); // plates
 }
 const lightYOf = (t, wr) => SHELLS[t.body] ? [wr + SHELLS[t.body].nose - 0.08, wr + SHELLS[t.body].tail - 0.17] : [t.lightY || (t.body === 'van' ? wr + 0.7 : wr + 0.4), t.lightY || (t.body === 'van' ? wr + 0.7 : wr + 0.4)];
-const CARMAT = envMat(new THREE.MeshPhysicalMaterial({ vertexColors: true, metalness: 0.45, roughness: 0.27, clearcoat: 1, clearcoatRoughness: 0.05 }), 1.3); // lacquered paint
+// car paint in two layers: metallic flakes glitter in the base coat, under a smooth clear coat with a hint of orange peel. Black trim gets neither
+const CARMAT = envMat(new THREE.MeshPhysicalMaterial({ vertexColors: true, metalness: 0.45, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04 }), 1.0);
+CARMAT.onBeforeCompile = sh => {
+  sh.vertexShader = 'varying vec3 vOP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vOP = position;');
+  sh.fragmentShader = `varying vec3 vOP;
+vec3 h33(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx) * 2.0 - 1.0; }
+float carTrim;
+` + sh.fragmentShader
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  { float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)); carTrim = step(0.15, hi) * step(hi, 0.19) * step(hi - lo, 0.03); }
+  roughnessFactor = mix(roughnessFactor, 0.62, carTrim);`)
+    .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - carTrim;')
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  float flk = 1.0 - smoothstep(0.002, 0.007, length(fwidth(vOP))); // flakes are only resolved close up
+  normal = normalize(normal + h33(floor(vOP * 260.0)) * 0.13 * flk * (1.0 - carTrim) * step(0.2, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b))));`)
+    .replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n  clearcoatNormal = normalize(clearcoatNormal + vec3(sin(vOP.y * 31.0 + vOP.z * 17.0), sin(vOP.z * 27.0 + vOP.x * 13.0), 0.0) * 0.004);')
+    .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n  material.clearcoat *= 1.0 - 0.85 * carTrim;');
+};
 const WRECKMAT = new THREE.MeshStandardMaterial({ color: 0x262422, roughness: 1, metalness: 0.2 });
 const LIGHTMAT = new THREE.MeshBasicMaterial({ vertexColors: true });
 const TIRE = new THREE.MeshStandardMaterial({ color: 0x1b1b1e, roughness: 0.88, metalness: 0 });
@@ -77,7 +111,7 @@ function carMesh(type, color) {
   let roofY = wr + 1.12;
   const body = cgeo('car' + type + color, G => {
     const pc = C(color), gl = C(0x1a2633), dk = C(0x2a2a2e);
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true, round: Math.min(sx, sy, sz) >= 0.3 ? 0.07 : 0 });
+    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true, soft: Math.min(sx, sy, sz) >= 0.3 ? 0.09 : Math.min(sx, sy, sz) >= 0.075 ? 0.03 : 0 });
     const S = SHELLS[t.body];
     if (S) carShell(G, S, t, pc, t.body === 'fed' ? C(0x0b0d10) : gl, dk, part);
     switch (t.body) {
@@ -107,6 +141,7 @@ function carMesh(type, color) {
     if (t.body === 'police') { part(C(0xf4f4f4), W + 0.02, 0.34, L * 0.42, 0, wr + 0.34, 0); part(C(0x2a2a2e), 0.9, 0.08, 0.36, 0, wr + 1.17, -L * 0.05); }
     if (t.body === 'taxi') { part(C(0xfff2b0), 0.8, 0.24, 0.34, 0, wr + 1.25, -L * 0.06); for (let k = 0; k < 8; k++) part(k % 2 ? C(0x111111) : C(0xffffff), W + 0.03, 0.1, L * 0.06, 0, wr + 0.5, -L * 0.24 + k * L * 0.06); }
     if (!S) { part(dk, W, 0.18, 0.14, 0, wr + 0.05, L / 2 + 0.02); part(dk, W, 0.18, 0.14, 0, wr + 0.05, -L / 2 - 0.02); }
+    else for (let i = 0; i < G.p.length; i += 3) { const e = smooth(0.8, 1.02, Math.abs(G.p[i + 2]) / (L / 2)); G.p[i] *= 1 - 0.075 * e; if (Math.abs(G.n[i]) > 0.6) { G.n[i + 2] += Math.sign(G.p[i + 2]) * 0.3 * e; } } // seen from above, nose and tail draw in
   });
   const lights = cgeo('lt' + type, G => {
     const hc = C(0xfff3c4), tc = C(0xd4202a);
@@ -361,7 +396,22 @@ function collideVehicles() {
 }
 
 // ---------- characters ----------
+// uv.x says what a part is made of: 0 cloth, 0.25 hard (guns, shoes), 0.5 hair, 1 skin. Each gets its own roughness and fine normal pattern
 const CHARMAT = envMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 }), 0.4);
+CHARMAT.onBeforeCompile = sh => {
+  sh.vertexShader = 'varying vec3 vOP;\nvarying float vMk;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vOP = position; vMk = uv.x;');
+  sh.fragmentShader = 'varying vec3 vOP;\nvarying float vMk;\nfloat hN(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }\n' + sh.fragmentShader
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  float isSkin = step(0.9, vMk), isHair = step(0.4, vMk) * step(vMk, 0.6), isHard = step(0.2, vMk) * step(vMk, 0.3), isCloth = step(vMk, 0.1), near = 1.0 - smoothstep(0.0008, 0.0025, length(fwidth(vOP)));
+  roughnessFactor = isSkin * 0.5 + isHair * 0.42 + isHard * 0.4 + isCloth * 0.88;
+  diffuseColor.rgb *= 1.0 + near * (isCloth * 0.05 * sin(vOP.x * 520.0) * sin(vOP.y * 520.0) + isHair * 0.22 * sin(vOP.x * 330.0 + sin(vOP.y * 40.0) * 2.0) * sin(vOP.z * 290.0));
+  diffuseColor.rgb *= 1.0 + isCloth * 0.09 * (sin(vOP.y * 23.0 + vOP.x * 9.0) * sin(vOP.x * 17.0 - vOP.z * 21.0)); // soft folds`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  normal = normalize(normal + near * vec3(isCloth * 0.08 * cos(vOP.x * 520.0) + isHair * 0.35 * cos(vOP.x * 330.0 + sin(vOP.y * 40.0) * 2.0) + isSkin * 0.07 * (hN(floor(vOP * 420.0)) - 0.5), isCloth * 0.08 * cos(vOP.y * 520.0) + isSkin * 0.07 * (hN(floor(vOP * 420.0) + 9.0) - 0.5), 0.0)
+    + isCloth * vec3(cos(vOP.y * 23.0 + vOP.x * 9.0), sin(vOP.x * 17.0 - vOP.z * 21.0), 0.0) * 0.07);`)
+    // light bleeds a little through skin, so its shadows stay warm
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectDiffuse += isSkin * diffuseColor.rgb * vec3(0.1, 0.035, 0.02);');
+};
 const SKIN = [0xf1c8a6, 0xd9a47c, 0xb57b52, 0x8d5a3b, 0x5f3b28, 0xe8b98f];
 const SHIRT = [0xe74c3c, 0x3498db, 0xf1c40f, 0x2ecc71, 0xffffff, 0x9b59b6, 0xff8fab, 0x1abc9c, 0xff9f43, 0x34495e, 0xf8f1e5, 0x6c5ce7];
 const PANTS = [0x2d3436, 0x34495e, 0x1e3a5f, 0x6b5b4b, 0xc8b89a, 0x4a4a4a, 0x2f4f4f, 0xdfe6e9];
@@ -371,7 +421,7 @@ function lookKey(o) {
   return [o.skin, o.shirt, o.hair, o.hat || 0, o.pants, o.shoes || 0, o.puff ? 1 : 0, o.style || '', o.jacket || 0, o.tie || 0, o.vest || 0, o.armor ? 1 : 0, o.hivis ? 1 : 0,
     o.hairStyle || '', o.beard || 0, o.glasses || '', o.hatStyle || '', o.backpack || 0, o.shorts ? 1 : 0, o.skirt || 0, o.print || 0, o.badge ? 1 : 0, o.long ? 1 : 0, o.band || 0, o.boots ? 1 : 0].join('_');
 }
-const RND = 0.04, RB = { bottom: true, round: RND }; // rounded body parts
+const RB = { soft: [0.092, 0.04, 0.095] }; // limbs: round in section, flatter at the joints
 // reshape a part: scale x/z (and normals to match) by f(y) -> [sx, sz] or null
 function squash(G, f) {
   for (let i = 0; i < G.p.length; i += 3) {
@@ -393,28 +443,31 @@ function charMesh(o) {
   const hips = new THREE.Group(); hips.position.y = 0.92; g.add(hips);
   const body = new THREE.Group(); body.rotation.order = 'YXZ'; hips.add(body);
   const torso = new THREE.Mesh(cgeo('ct' + k, G => {
-    const B = (x0, y0, z0, x1, y1, z1, c, bot) => G.box(x0, y0, z0, x1, y1, z1, C(c), { bottom: !!bot, round: RND });
+    const B = (x0, y0, z0, x1, y1, z1, c, bot, r) => {
+      const i = G.uv.length, up = y0 >= 1.5; G.box(x0, y0, z0, x1, y1, z1, C(c), { bottom: !!bot, soft: Math.min(x1 - x0, z1 - z0) < 0.04 ? 0 : r || (up ? 0.085 : 0.1) });
+      const mk = c === o.skin ? 1 : c === o.hair && up ? 0.5 : 0; if (mk) for (let k = i; k < G.uv.length; k += 2) G.uv[k] = mk;
+    };
     // clothes on the body
     if (st === 'tank') {
-      B(-0.25, 0.9, -0.15, 0.25, 1.52, 0.15, o.skin, 1);
-      B(-0.255, 0.88, -0.157, 0.255, 1.44, 0.157, o.shirt, 1);
+      B(-0.25, 0.84, -0.15, 0.25, 1.52, 0.15, o.skin, 1);
+      B(-0.255, 0.82, -0.157, 0.255, 1.44, 0.157, o.shirt, 1);
       B(-0.2, 1.44, -0.157, -0.11, 1.525, 0.157, o.shirt); B(0.11, 1.44, -0.157, 0.2, 1.525, 0.157, o.shirt);
     } else if (st === 'jacket' || st === 'suit') {
-      B(-0.25, 0.86, -0.15, 0.25, 1.52, 0.15, coat, 1);
+      B(-0.25, 0.8, -0.15, 0.25, 1.52, 0.15, coat, 1);
       B(-0.07, 1.14, 0.15, 0.07, 1.52, 0.156, st === 'suit' ? 0xf2f0ea : o.shirt);
       if (o.tie) B(-0.026, 1.1, 0.156, 0.026, 1.5, 0.163, o.tie);
-      B(-0.25, 0.86, 0.15, -0.07, 0.9, 0.153, dimC(coat, 0.85)); B(0.07, 0.86, 0.15, 0.25, 0.9, 0.153, dimC(coat, 0.85));
+      for (const y of [0.96, 1.06, 1.16]) B(-0.012, y, 0.15, 0.012, y + 0.022, 0.156, dimC(coat, 0.6)); // buttons
     } else if (st === 'hoodie') {
-      B(-0.26, 0.85, -0.16, 0.26, 1.52, 0.16, o.shirt, 1);
+      B(-0.26, 0.8, -0.16, 0.26, 1.52, 0.16, o.shirt, 1);
       B(-0.17, 1.42, -0.235, 0.17, 1.63, -0.12, dimC(o.shirt, 0.9));
       B(-0.14, 0.97, 0.16, 0.14, 1.12, 0.168, dimC(o.shirt, 0.82));
       B(-0.045, 1.3, 0.16, -0.025, 1.48, 0.167, 0xeeeeee); B(0.025, 1.3, 0.16, 0.045, 1.48, 0.167, 0xeeeeee);
     } else if (st === 'dress') {
-      B(-0.24, 0.9, -0.15, 0.24, 1.52, 0.15, o.shirt, 1);
-      B(-0.29, 0.46, -0.2, 0.29, 0.96, 0.2, o.shirt, 1);
-      B(-0.24, 0.9, -0.152, 0.24, 0.95, 0.152, dimC(o.shirt, 0.75));
+      B(-0.24, 0.8, -0.15, 0.24, 1.52, 0.15, o.shirt, 1);
+      B(-0.27, 0.46, -0.185, 0.27, 0.99, 0.185, o.shirt, 1, [0.1, 0.05, 0.1]);
+      B(-0.25, 0.95, -0.162, 0.25, 1.0, 0.162, dimC(o.shirt, 0.75));
     } else {
-      B(-0.25, 0.9, -0.15, 0.25, 1.52, 0.15, o.shirt, 1);
+      B(-0.25, 0.84, -0.15, 0.25, 1.52, 0.15, o.shirt, 1);
       if (o.print) { B(-0.11, 1.17, 0.15, 0.11, 1.37, 0.156, o.print); B(-0.06, 1.22, 0.156, 0.06, 1.32, 0.159, o.shirt); }
     }
     if (o.skirt) B(-0.28, 0.5, -0.19, 0.28, 0.95, 0.19, o.skirt, 1);
@@ -428,19 +481,19 @@ function charMesh(o) {
     }
     if (o.backpack) { B(-0.18, 1.0, -0.31, 0.18, 1.45, -0.15, o.backpack); B(-0.14, 1.03, -0.345, 0.14, 1.2, -0.31, dimC(o.backpack, 0.8)); }
     // neck, head, nose
-    B(-0.08, 1.52, -0.07, 0.08, 1.6, 0.07, o.skin);
+    B(-0.08, 1.44, -0.07, 0.08, 1.67, 0.07, o.skin);
     B(-0.15, 1.6, -0.15, 0.15, 1.9, 0.15, o.skin);
     B(-0.024, 1.69, 0.15, 0.024, 1.76, 0.18, dimC(o.skin, 0.92));
     B(-0.1, 1.795, 0.15, -0.03, 1.812, 0.157, o.hair); B(0.03, 1.795, 0.15, 0.1, 1.812, 0.157, o.hair); // brows
     B(-0.045, 1.652, 0.15, 0.045, 1.664, 0.154, dimC(o.skin, 0.72)); // mouth
     B(-0.168, 1.69, -0.035, -0.15, 1.78, 0.035, dimC(o.skin, 0.93)); B(0.15, 1.69, -0.035, 0.168, 1.78, 0.035, dimC(o.skin, 0.93)); // ears
     // hair
-    if (hs === 'puff') { B(-0.19, 1.82, -0.2, 0.19, 2.14, 0.15, o.hair); B(-0.17, 1.7, -0.19, 0.17, 1.84, -0.12, o.hair); }
-    else if (hs === 'long') { B(-0.16, 1.84, -0.17, 0.16, 1.96, 0.13, o.hair); B(-0.17, 1.38, -0.2, 0.17, 1.88, -0.1, o.hair); B(-0.17, 1.56, -0.13, -0.15, 1.88, 0.09, o.hair); B(0.15, 1.56, -0.13, 0.17, 1.88, 0.09, o.hair); }
-    else if (hs === 'bun') { B(-0.16, 1.84, -0.17, 0.16, 1.95, 0.13, o.hair); B(-0.16, 1.62, -0.17, 0.16, 1.86, -0.12, o.hair); B(-0.08, 1.9, -0.21, 0.08, 2.06, -0.06, o.hair); }
+    if (hs === 'puff') { B(-0.2, 1.78, -0.21, 0.2, 2.16, 0.15, o.hair, 0, 0.19); B(-0.17, 1.7, -0.19, 0.17, 1.84, -0.12, o.hair); }
+    else if (hs === 'long') { B(-0.16, 1.77, -0.17, 0.16, 1.96, 0.115, o.hair); B(-0.15, 1.845, -0.05, 0.15, 1.95, 0.165, o.hair, 0, [0.09, 0.05, 0.09]); B(-0.17, 1.38, -0.2, 0.17, 1.88, -0.1, o.hair); B(-0.17, 1.56, -0.13, -0.15, 1.88, 0.09, o.hair); B(0.15, 1.56, -0.13, 0.17, 1.88, 0.09, o.hair); }
+    else if (hs === 'bun') { B(-0.16, 1.77, -0.17, 0.16, 1.95, 0.115, o.hair); B(-0.15, 1.845, -0.05, 0.15, 1.94, 0.162, o.hair, 0, [0.09, 0.05, 0.09]); B(-0.16, 1.62, -0.17, 0.16, 1.86, -0.12, o.hair); B(-0.08, 1.9, -0.21, 0.08, 2.06, -0.06, o.hair, 0, 0.08); }
     else if (hs === 'mohawk') { B(-0.045, 1.86, -0.17, 0.045, 2.07, 0.12, o.hair); B(-0.152, 1.62, -0.16, 0.152, 1.8, -0.13, dimC(o.skin, 0.8)); }
-    else if (hs === 'buzz') { B(-0.155, 1.86, -0.158, 0.155, 1.925, 0.14, o.hair); }
-    else if (hs !== 'bald') { B(-0.16, 1.84, -0.17, 0.16, 1.96, 0.13, o.hair); B(-0.16, 1.6, -0.17, 0.16, 1.86, -0.12, o.hair); }
+    else if (hs === 'buzz') { B(-0.154, 1.76, -0.158, 0.154, 1.915, 0.13, o.hair); }
+    else if (hs !== 'bald') { B(-0.16, 1.77, -0.17, 0.16, 1.96, 0.115, o.hair); B(-0.15, 1.845, -0.05, 0.15, 1.95, 0.165, o.hair, 0, [0.09, 0.05, 0.09]); B(-0.16, 1.6, -0.17, 0.16, 1.86, -0.12, o.hair); }
     if (o.beard) { const bc = o.beard === true ? o.hair : o.beard; B(-0.155, 1.6, 0.03, 0.155, 1.67, 0.163, bc); B(-0.155, 1.66, 0.03, -0.12, 1.76, 0.155, bc); B(0.12, 1.66, 0.03, 0.155, 1.76, 0.155, bc); }
     // eyes or glasses
     if (o.glasses === 'sun') B(-0.135, 1.72, 0.15, 0.135, 1.795, 0.168, 0x0b0b0e);
@@ -449,21 +502,21 @@ function charMesh(o) {
       B(-0.074, 1.736, 0.153, -0.046, 1.78, 0.157, 0x2b1d14); B(0.046, 1.736, 0.153, 0.074, 1.78, 0.157, 0x2b1d14);
       if (o.glasses) { B(-0.13, 1.785, 0.15, 0.13, 1.8, 0.166, 0x2a2a2a); B(-0.11, 1.725, 0.156, -0.02, 1.735, 0.164, 0x2a2a2a); B(0.02, 1.725, 0.156, 0.11, 1.735, 0.164, 0x2a2a2a); }
     }
-    // hats
-    if (hat === 'cap') { B(-0.17, 1.9, -0.17, 0.17, 2.0, 0.17, o.hat); B(-0.16, 1.9, 0.12, 0.16, 1.93, 0.32, o.hat); }
-    else if (hat === 'back') { B(-0.17, 1.9, -0.17, 0.17, 2.0, 0.17, o.hat); B(-0.16, 1.9, -0.32, 0.16, 1.93, -0.12, o.hat); }
-    else if (hat === 'beanie') { B(-0.168, 1.83, -0.172, 0.168, 2.04, 0.165, o.hat); B(-0.172, 1.83, -0.176, 0.172, 1.88, 0.169, dimC(o.hat, 0.78)); }
-    else if (hat === 'helmet') { B(-0.185, 1.8, -0.2, 0.185, 2.05, 0.19, o.hat); B(-0.19, 1.78, -0.205, 0.19, 1.83, 0.195, dimC(o.hat, 0.85)); }
-    else if (hat === 'hard') { B(-0.18, 1.87, -0.18, 0.18, 2.05, 0.18, o.hat); B(-0.2, 1.87, -0.2, 0.2, 1.9, 0.27, o.hat); B(-0.025, 2.05, -0.17, 0.025, 2.08, 0.17, dimC(o.hat, 0.85)); }
+    const cr = 0.14; // hats
+    if (hat === 'cap') { B(-0.17, 1.83, -0.18, 0.17, 2.0, 0.17, o.hat, 0, cr); B(-0.15, 1.875, 0.02, 0.15, 1.905, 0.31, o.hat); }
+    else if (hat === 'back') { B(-0.17, 1.86, -0.17, 0.17, 2.0, 0.17, o.hat, 0, cr); B(-0.16, 1.875, -0.32, 0.16, 1.905, -0.02, o.hat); }
+    else if (hat === 'beanie') { B(-0.168, 1.8, -0.172, 0.168, 2.05, 0.165, o.hat, 0, cr); B(-0.172, 1.83, -0.176, 0.172, 1.88, 0.169, dimC(o.hat, 0.78)); }
+    else if (hat === 'helmet') { B(-0.185, 1.76, -0.2, 0.185, 2.06, 0.19, o.hat, 0, cr); B(-0.19, 1.78, -0.205, 0.19, 1.83, 0.195, dimC(o.hat, 0.85)); }
+    else if (hat === 'hard') { B(-0.18, 1.82, -0.18, 0.18, 2.06, 0.18, o.hat, 0, cr); B(-0.2, 1.87, -0.2, 0.2, 1.9, 0.27, o.hat); B(-0.025, 2.05, -0.17, 0.025, 2.08, 0.17, dimC(o.hat, 0.85)); }
     else if (hat === 'brim') { B(-0.165, 1.88, -0.165, 0.165, 2.07, 0.165, o.hat); B(-0.3, 1.88, -0.3, 0.3, 1.91, 0.3, o.hat); B(-0.17, 1.92, -0.17, 0.17, 1.96, 0.17, o.band || 0x1b1b1b); }
     if (o.badge) B(0.08, 1.36, 0.15, 0.17, 1.44, 0.163, 0xffd23f);
-    if (st === 'tee' || st === 'tank') B(-0.26, 0.86, -0.16, 0.26, 0.96, 0.16, o.pants); // belt line
+    if (st === 'tee' || st === 'tank') { B(-0.248, 0.8, -0.152, 0.248, 0.93, 0.152, o.pants, 0, [0.1, 0.03, 0.1]); B(-0.254, 0.9, -0.158, 0.254, 0.94, 0.158, dimC(o.pants, 0.55), 0, [0.1, 0.012, 0.1]); } // hips and belt
     else if (st !== 'dress') B(-0.245, 0.82, -0.145, 0.245, 0.88, 0.145, o.pants);
     // shape: narrower waist, broader shoulders (skirts flare out below the waist)
-    squash(G, y => y > 0.84 && y < 1.54 ? [0.9 + 0.15 * smooth(0.95, 1.45, y), 1] : null);
+    squash(G, y => y > 0.84 && y < 1.54 ? [0.9 + 0.2 * smooth(0.95, 1.45, y), 1] : null);
     // a smaller, more natural head (hair, hats and glasses follow it)
     for (let i = 0; i < G.p.length; i += 3) if (G.p[i + 1] >= 1.585) G.p[i + 1] = 1.585 + (G.p[i + 1] - 1.585) * 0.9;
-    squash(G, y => y >= 1.585 ? [0.76, 0.86] : null);
+    squash(G, y => y >= 1.585 ? [0.76 * (0.86 + 0.14 * smooth(1.585, 1.69, y)), 0.86] : null); // and a jaw
   }), CHARMAT);
   torso.position.y = -0.92; torso.castShadow = true; body.add(torso);
   const legC = bare ? o.skin : o.pants, shinC = (bare || o.shorts) ? o.skin : o.pants;
@@ -478,7 +531,7 @@ function charMesh(o) {
     const w = shinC === o.skin ? 0.085 : 0.095;
     G.box(-w, -0.36, -w - 0.005, w, 0.02, w + 0.005, C(shinC), RB);
     G.box(-0.11, -0.46, -0.12, 0.11, -0.34, 0.17, C(shoe), RB);
-    G.box(-0.113, -0.46, -0.123, 0.113, -0.43, 0.173, C(o.boots ? 0x1a1a1a : shoe === 0xffffff ? 0x3a3a3a : 0xe9e5dc), { bottom: true }); // sole
+    G.box(-0.113, -0.46, -0.123, 0.113, -0.43, 0.175, C(o.boots ? 0x1a1a1a : shoe === 0xffffff ? 0x3a3a3a : 0xe9e5dc), RB); // sole
     if (o.boots) G.box(-0.104, -0.36, -0.114, 0.104, -0.17, 0.114, C(shoe), RB);
     squash(G, y => y > -0.345 ? [0.86, 0.86] : [0.94, 1]);
   });
@@ -486,9 +539,11 @@ function charMesh(o) {
   const farmG = cgeo('cfa' + o.skin + '_' + (longSl ? coat : 's'), G => {
     G.box(-0.066, -0.29, -0.066, 0.066, 0.03, 0.066, C(longSl ? coat : o.skin), RB);
     if (longSl) G.box(-0.072, -0.28, -0.072, 0.072, -0.24, 0.072, C(dimC(coat, 0.85)), { bottom: true });
-    G.box(-0.07, -0.37, -0.07, 0.07, -0.27, 0.07, C(o.skin), RB);
+    G.box(-0.07, -0.37, -0.07, 0.07, -0.27, 0.07, C(o.skin), RB); G.box(-0.06, -0.345, 0.055, 0.02, -0.28, 0.095, C(o.skin), RB); // hand and thumb
     squash(G, y => y < -0.265 ? [0.6, 0.95] : [0.84, 0.84]); // flat hands
   });
+  const tagSkin = geo => { if (geo.userData.tag) return; geo.userData.tag = 1; const c = C(o.skin), a = geo.attributes, q = a.color.array; for (let i = 0; i < a.uv.count; i++) if (Math.abs(q[i * 3] - c.r) + Math.abs(q[i * 3 + 1] - c.g) + Math.abs(q[i * 3 + 2] - c.b) < 1e-4) a.uv.array[i * 2] = 1; };
+  for (const q of [thighG, shinG, uarmG, farmG]) tagSkin(q);
   const mk = (parent, geo, x, y) => { const p = new THREE.Group(); p.position.set(x, y, 0); const m = new THREE.Mesh(geo, CHARMAT); m.castShadow = true; p.add(m); parent.add(p); return p; };
   const legL = mk(hips, thighG, -0.12, 0), legR = mk(hips, thighG, 0.12, 0);
   const kneeL = mk(legL, shinG, 0, -0.46), kneeR = mk(legR, shinG, 0, -0.46);

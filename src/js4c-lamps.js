@@ -13,22 +13,29 @@ const CONE_MAT = new THREE.ShaderMaterial({
 CONE_MAT.visible = false;
 function buildLamps(lmat, pmat) {
   const pc = C(0x3b3f45), PG = new Geo(), HG = new Geo(), OG = new Geo(), r = 6.5;
-  PG.box(-0.1, 0.18, -0.1, 0.1, 6.4, 0.1, pc); PG.box(-0.07, 6.3, -0.07, 1.87, 6.45, 0.07, pc);
+  PG.cyl(0, 0.18, 0, 0.2, 0.17, 0.35, 12, pc, pc); PG.cyl(0, 0.53, 0, 0.17, 0.1, 0.12, 12, pc); PG.cyl(0, 0.65, 0, 0.1, 0.065, 5.3, 12, pc); // base and tapered pole
+  { let a = [0, 5.9]; for (let k = 1; k <= 8; k++) { const t = k / 8, b = [1.75 * Math.sin(t * Math.PI / 2), 5.9 + 0.48 * Math.sin(t * Math.PI / 2 * 1.15)]; // curved arm
+    for (const [y0, y1, z0, z1] of [[-0.05, 0.05, -0.05, 0.05]]) { const A = [a[0], a[1] + y0, z0], B = [b[0], b[1] + y0, z0]; PG.quadN([a[0], a[1] + y1, z0], [b[0], b[1] + y1, z0], [b[0], b[1] + y1, z1], [a[0], a[1] + y1, z1], pc, [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]); PG.quadN(A, B, [b[0], b[1] + y0, z1], [a[0], a[1] + y0, z1], pc, [0, -1, 0], [0, -1, 0], [0, -1, 0], [0, -1, 0]);
+      for (const [z, s] of [[z0, -1], [z1, 1]]) PG.quadN([a[0], a[1] + y0, z], [b[0], b[1] + y0, z], [b[0], b[1] + y1, z], [a[0], a[1] + y1, z], pc, [0, 0, s], [0, 0, s], [0, 0, s], [0, 0, s]); } a = b; } }
+  PG.rbox(1.42, 6.26, -0.36, 2.2, 6.44, 0.36, pc, 0.06, true); // lantern housing
+  const PL = new Geo(); PL.cyl(0, 0.18, 0, 0.12, 0.07, 5.9, 4, pc); PL.box(0, 6.2, -0.05, 1.8, 6.32, 0.05, pc, { bottom: true }); PL.box(1.42, 6.28, -0.36, 2.2, 6.44, 0.36, pc);
   HG.box(1.48, 6.05, -0.32, 2.12, 6.3, 0.32, C(0xfff1c8), { bottom: true });
   OG.quad([1.8 - r, 0.21, r], [1.8 + r, 0.21, r], [1.8 + r, 0.21, -r], [1.8 - r, 0.21, -r], C(0xffffff));
   LAMP.geo = { pole: PG.build(), head: HG.build(), pool: OG.build() };
   LAMP.poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.45 });
   const n = lampList.length;
-  const pole = new THREE.InstancedMesh(LAMP.geo.pole, LAMP.poleMat, n), head = new THREE.InstancedMesh(LAMP.geo.head, lmat, n), pool = new THREE.InstancedMesh(LAMP.geo.pool, pmat, n);
-  pole.castShadow = true; pool.renderOrder = 2;
+  LAMP.poles = new LodInstances(LAMP.geo.pole, PL.build(), LAMP.poleMat, n, 110);
+  const head = new THREE.InstancedMesh(LAMP.geo.head, lmat, n), pool = new THREE.InstancedMesh(LAMP.geo.pool, pmat, n);
+  pool.renderOrder = 2;
   const streak = new THREE.InstancedMesh(STREAK_GEO, STREAK_LAMP, n); streak.renderOrder = 3;
   const cone = new THREE.InstancedMesh(CONE_GEO, CONE_MAT, n); cone.renderOrder = 3;
-  LAMP.ims = [pole, head, pool, streak, cone];
+  LAMP.ims = [head, pool, streak, cone];
   for (const im of LAMP.ims) { im.frustumCulled = false; scene.add(im); }
   for (const L of lampList) setLampMatrix(L, true);
 }
 function setLampMatrix(L, on) {
   if (on) { _lm4.makeRotationY(Math.atan2(-L.dz, L.dx)); _lm4.setPosition(L.x, L.y || 0, L.z); } else _lm4.copy(_lzero);
+  LAMP.poles.set(L.i, _lm4);
   for (const im of LAMP.ims) { im.setMatrixAt(L.i, _lm4); im.instanceMatrix.needsUpdate = true; }
 }
 function breakLamp(L, ix, iz, spd) {

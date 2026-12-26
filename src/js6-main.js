@@ -446,6 +446,7 @@ function nightLights() {
   WORLD.bmat.emissiveIntensity = n * (1.05 + 2.1 * hdr);
   WORLD.lmat.color.setRGB(lerp(0.47, 1, n), lerp(0.47, 0.95, n), lerp(0.4, 0.8, n)).multiplyScalar(1 + n * 4 * hdr);
   LIGHTMAT.color.setScalar(1 + n * 2.6 * hdr);
+  BD.signMat.emissiveIntensity = n * (0.4 + 0.45 * hdr);
   for (const sg2 of signs) sg2.material.color.setScalar(1 + (sg2.userData.glow ? n * 2.2 * hdr : 0));
   PKMAT.token.color.setHex(0xff9f1c).multiplyScalar(1 + 1.2 * hdr); PKMAT.ring.color.setHex(0xffd23f).multiplyScalar(1 + 0.8 * hdr); // pickups glow day and night
   WORLD.pmat.opacity = n;

@@ -49,7 +49,7 @@ function buildBase() {
   // hangars
   for (const hz of [F.z0 + 22, F.z0 + 84]) {
     const hx0 = F.x0 + 48, hx1 = F.x0 + 102;
-    sg.box(hx0, 0.18, hz, hx1, 15, hz + 52, C(0x7d8577), { top: C(0x5d625a), ao: 0.6 }); addCollider(hx0, hz, hx1, hz + 52, 15, 'b'); mapRects.push([hx0, hz, hx1, hz + 52, 'b']);
+    metalBox(hx0, 0.18, hz, hx1, 15, hz + 52, C(0x7d8577), { top: C(0x5d625a), ao: 0.6 }); addCollider(hx0, hz, hx1, hz + 52, 15, 'b'); mapRects.push([hx0, hz, hx1, hz + 52, 'b']);
     sg.box(hx1 - 0.05, 0.18, hz + 6, hx1 + 0.1, 12, hz + 46, C(0x3a3d42));
     for (let k = 1; k < 6; k++) sg.box(hx1 + 0.1, 0.18, hz + 6 + k * 6.7 - 0.15, hx1 + 0.2, 12, hz + 6 + k * 6.7 + 0.15, C(0x55595f));
   }
@@ -58,9 +58,9 @@ function buildBase() {
   // helipads with olive helicopters
   for (const hz of [CAUSE.z + 80, CAUSE.z + 120]) { helipad(F.x0 + 96, hz, 0.21); parkSpots.push({ x: F.x0 + 96, z: hz, h: Math.PI / 2, type: 'heli', color: 0x4b5320, base: true }); }
   // barracks
-  for (let k = 0; k < 3; k++) { const bz = F.z0 + 26 + k * 30; addBuilding(-466, bz, -398, bz + 18, 7, CV(0xc9b48a, 0.06), C(0x5b6236)); }
+  for (let k = 0; k < 3; k++) { const bz = F.z0 + 26 + k * 30; addBuilding(-466, bz, -398, bz + 18, 7, CV(0xc9b48a, 0.06), C(0x5b6236), { plain: true }); }
   // headquarters and a flag
-  addBuilding(-462, CAUSE.z + 32, -408, CAUSE.z + 72, 12, C(0xd8cfc0), C(0x6d6a66));
+  addBuilding(-462, CAUSE.z + 32, -408, CAUSE.z + 72, 12, C(0xd8cfc0), C(0x6d6a66), { style: FAC.concrete, plain: true });
   sign('FORT PELICAN HQ', -435, 9.5, CAUSE.z + 31.9, Math.PI, 16, 2.2, '#2f3a1f', '#ffd23f');
   sg.box(-435.15, 0.18, CAUSE.z + 24, -434.85, 13, CAUSE.z + 24.3, C(0xdddddd)); sg.box(-434.85, 10.6, CAUSE.z + 24.1, -434.75, 12.8, CAUSE.z + 27.6, C(0x2f5a2a));
   // motor pool: tanks and trucks
@@ -69,7 +69,7 @@ function buildBase() {
   for (let k = 0; k < 6; k++) mg.flat(mx0 + 8 + k * 14, mz0 + 4, mx0 + 8.2 + k * 14, mz0 + 26, 0.215, C(0xf4f1ea));
   parkSpots.push({ x: mx0 + 15, z: mz0 + 15, h: 0, type: 'tank', base: true }, { x: mx0 + 43, z: mz0 + 15, h: 0, type: 'tank', base: true });
   for (let k = 0; k < 3; k++) parkSpots.push({ x: mx0 + 12 + k * 16, z: mz1 - 18, h: Math.PI, type: 'armytruck', base: true });
-  sg.box(mx1 - 34, 0.18, mz1 - 34, mx1 - 4, 9, mz1 - 4, C(0x7d8577), { top: C(0x5d625a), ao: 0.6 }); addCollider(mx1 - 34, mz1 - 34, mx1 - 4, mz1 - 4, 9, 'b'); mapRects.push([mx1 - 34, mz1 - 34, mx1 - 4, mz1 - 4, 'b']);
+  metalBox(mx1 - 34, 0.18, mz1 - 34, mx1 - 4, 9, mz1 - 4, C(0x7d8577), { top: C(0x5d625a), ao: 0.6 }); addCollider(mx1 - 34, mz1 - 34, mx1 - 4, mz1 - 4, 9, 'b'); mapRects.push([mx1 - 34, mz1 - 34, mx1 - 4, mz1 - 4, 'b']);
   // fuel tanks and crates
   for (let k = 0; k < 3; k++) { const fx = F.x1 - 52 + k * 12; sg.box(fx, 0.18, F.z0 + 14, fx + 8, 7, F.z0 + 22, C(0xeeeeea), { ao: 0.7 }); addCollider(fx, F.z0 + 14, fx + 8, F.z0 + 22, 7, 'b'); mapRects.push([fx, F.z0 + 14, fx + 8, F.z0 + 22, 'b']); }
   for (let k = 0; k < 8; k++) { const cx = -520 + (k % 4) * 7, cz = F.z0 + 148 + Math.floor(k / 4) * 6, h = 1.2 + (k % 3) * 0.6; sg.box(cx, 0.18, cz, cx + 2.4, 0.18 + h, cz + 2.4, C(0x6e6a3a)); addCollider(cx, cz, cx + 2.4, cz + 2.4, 0.18 + h, 'b'); }
@@ -115,12 +115,10 @@ function buildStripMall(i, j, ix0, iz0, ix1, iz1, cx) {
   sg.flat(ix0, iz0, ix1, iz0 + 22, 0.2, C(0x4a4c52)); mapRects.push([ix0, iz0, ix1, iz0 + 22, 'lot']);
   for (let k = 0; k < 9; k++) { const sx = ix0 + 4 + k * 6.2; mg.flat(sx - 0.08, iz0 + 3, sx + 0.08, iz0 + 11, 0.23, C(0xf4f1ea)); if (k < 8 && srand() < 0.6) parkSpots.push({ x: sx + 3.1, z: iz0 + 7, h: 0, lot: true }); }
   const bz0 = iz0 + 22, bz1 = iz0 + 38;
-  addBuilding(ix0 + 1, bz0, ix1 - 1, bz1, 6.5, CV(0xe9dcc6, 0.08), C(0x6d6a66));
+  addBuilding(ix0 + 1, bz0, ix1 - 1, bz1, 6.5, CV(0xe9dcc6, 0.08), C(0x6d6a66), { plain: true, front: KIND.shop });
   const units = [['BRASS & BARREL', '#1b1b1b', '#ffd23f', 0x1b1b1b], ['QUIK MART', '#2f7bff', '#ffffff', 0x2f7bff], ['SUNNY SUDS', '#19d3a2', '#1b0d12', 0x19d3a2]];
   units.forEach(([name, bgc, fg, aw], k) => {
     const ux0 = ix0 + 1 + k * 19.3, ux1 = ux0 + 19.3, ucx = (ux0 + ux1) / 2;
-    sg.box(ux0 + 1.2, 0.3, bz0 - 0.08, ux1 - 1.2, 3.2, bz0 + 0.02, C(0x24323f));
-    sg.box(ucx - 1.1, 0.2, bz0 - 0.1, ucx + 1.1, 2.6, bz0 + 0.03, C(0x3a2a20));
     sg.box(ux0 + 0.6, 3.4, bz0 - 2.2, ux1 - 0.6, 3.7, bz0, C(aw));
     sign(name, ucx, 4.9, bz0 - 0.1, Math.PI, 12, 1.5, bgc, fg, true);
     if (k === 0) GUNSHOPS.push({ x: ucx, z: bz0 - 2.6, name: 'Brass & Barrel', face: Math.PI });
@@ -131,8 +129,7 @@ function buildStripMall(i, j, ix0, iz0, ix1, iz1, cx) {
 // Corinne Fine Jewelry: an open-air pavilion of display cases in front of the store
 function buildJeweler(i, j, ix0, iz0, ix1, iz1, cx) {
   sg.box(ix0, 0.18, iz0, ix1, 0.24, iz0 + 26, C(0xe8e1d4)); mapRects.push([ix0, iz0, ix1, iz0 + 26, 'walk']);
-  tower(ix0 + 2, iz0 + 26, ix1 - 2, iz1 - 2, 34, C(0xd8cfc0));
-  sg.box(ix0 + 4, 0.3, iz0 + 25.9, ix1 - 4, 4, iz0 + 26.02, C(0x1c2633));
+  tower(ix0 + 2, iz0 + 26, ix1 - 2, iz1 - 2, 34, C(0xd8cfc0), { style: FAC.stone, plain: true });
   sign('CORINNE FINE JEWELRY', cx, 6.2, iz0 + 25.85, Math.PI, 22, 2.4, '#1b1b1b', '#f2d27a', true);
   const ax0 = ix0 + 7, ax1 = ix1 - 7, az0 = iz0 + 3, az1 = iz0 + 23;
   sg.box(ax0, 4.4, az0, ax1, 4.8, az1, C(0xf7f1e4)); sg.box(ax0 - 0.3, 4.1, az0 - 0.3, ax1 + 0.3, 4.4, az1 + 0.3, C(0xc9a24a));
@@ -193,26 +190,52 @@ function swayMat(mat, leaves) {
   float swH = max(position.y - 1.0, 0.0);
   float sw = (sin(windT * 1.3 + swPh) * 0.6 + sin(windT * 2.7 + swPh * 1.7) * 0.3) * windAmt * 0.0065 * swH * swH;
   ${leaves ? 'sw += sin(windT * 7.0 + position.x * 3.0 + position.z * 2.0 + swPh) * 0.025 * windAmt * swH * 0.3;' : ''}
-  transformed.x += sw; transformed.z += sw * 0.55;`);
+  transformed.x += sw; transformed.z += sw * 0.55;${leaves ? '\n  vLP = position * 5.5 + swPh * 9.0; vLk = uv.x;' : ''}`);
+    if (!leaves) return;
+    sh.vertexShader = 'varying vec3 vLP;\nvarying float vLk;\n' + sh.vertexShader;
+    sh.fragmentShader = `varying vec3 vLP;
+varying float vLk;
+float lH(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float lN(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(lH(i), lH(i + vec3(1,0,0)), f.x), mix(lH(i + vec3(0,1,0)), lH(i + vec3(1,1,0)), f.x), f.y), mix(mix(lH(i + vec3(0,0,1)), lH(i + vec3(1,0,1)), f.x), mix(lH(i + vec3(0,1,1)), lH(i + vec3(1,1,1)), f.x), f.y), f.z); }
+` + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  if (vLk > 0.9) { // round crowns: clumps of leaves with gaps, and a ragged edge where the crown turns away
+    float a = lN(vLP), b = lN(vLP * 2.7 + 5.0), k = a * 0.6 + b * 0.4;
+    if (abs(dot(normal, normalize(vViewPosition))) < (b - 0.32) * 0.95) discard;
+    diffuseColor.rgb *= 0.55 + 0.9 * k;
+    normal = normalize(normal + (vec3(lN(vLP * 1.6 + 11.0), lN(vLP * 1.6 + 23.0), lN(vLP * 1.6 + 37.0)) - 0.5) * 1.5);
+  }`);
   };
   mat.customProgramCacheKey = () => 'sway' + (leaves ? 1 : 0);
   return mat;
 }
-function treeTemplates() {
+function treeTemplates(hi) {
   const PT = new Geo(), PF = new Geo(), RT = new Geo(), RF = new Geo();
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   let px = 0, py = 0.0; const sl = 1.35;
-  for (let k = 0; k < 6; k++) { const t = k / 6; px = 0.22 * t * t * 6; PT.box(px - 0.2, py, -0.2, px + 0.2, py + sl + 0.05, 0.2, k % 2 ? C(0x8a6a4a) : C(0x7a5c3e)); py += sl; }
-  for (let k = 0; k < 7; k++) {
-    const a = k / 7 * TAU + Math.random() * 0.3; e.set(0.5 + Math.random() * 0.25, a, 0, 'YXZ'); q.setFromEuler(e);
-    const off = new THREE.Vector3(0, 0, 1.6).applyQuaternion(q);
-    m.compose(new THREE.Vector3(px + off.x, py + off.y * 0.6, off.z), q, new THREE.Vector3(1, 1, 1));
-    PF.boxM(m, 0.9, 0.07, 3.4, new THREE.Color(0x3f9b46).multiplyScalar(0.85 + Math.random() * 0.3));
+  // palm: ringed trunk that leans as it rises, drooping fronds cut into leaflets
+  const lr = bdRand(11, 7), rings = hi ? 12 : 4; // same dice for both qualities
+  for (let k = 0; k < rings; k++) { const h = sl * 6 / rings, t = k / rings, r = lerp(0.24, 0.15, t); px = 1.32 * t * t; PT.cyl(px, py, 0, r, r * (hi ? 1.14 : 0.95), h + 0.03, hi ? 9 : 4, k % 2 ? C(0x8a6a4a) : C(0x7a5c3e)); py += h; }
+  for (let k = 0; k < 10; k++) {
+    const a = k / 10 * TAU + lr() * 0.4, up = 0.75 - (k % 3) * 0.42, len = 3.1 + lr() * 0.5, F = hi ? 8 : 3, cs = Math.cos(a), sn = Math.sin(a), rib = [];
+    for (let i = 0; i <= F; i++) { const t = i / F; rib.push([px + cs * len * t * (1 - 0.12 * t), py + (up * t - (1.15 + up * 0.5) * t * t) * 1.5, sn * len * t * (1 - 0.12 * t)]); }
+    const col = new THREE.Color(0x3f9b46).multiplyScalar(0.8 + lr() * 0.35), tip = col.clone().multiplyScalar(1.25), sx = -sn, sz = cs;
+    for (let i = 0; i < F; i++) for (const s of [-1, 1]) {
+      const p = rib[i], n = rib[i + 1], w = 0.95 * Math.sin(Math.PI * (0.12 + 0.8 * (i + 0.5) / F)), mx = lerp(p[0], n[0], 0.72), mz = lerp(p[2], n[2], 0.72), my = lerp(p[1], n[1], 0.72);
+      const o1 = [n[0] + s * sx * w + cs * 0.3, n[1] - w * 0.42, n[2] + s * sz * w + sn * 0.3], i1 = PF.p.length / 3;
+      PF.quad(p, [mx, my, mz], o1, [lerp(p[0], o1[0], 0.6), lerp(p[1], o1[1], 0.6) + 0.06, lerp(p[2], o1[2], 0.6)], col, null, [col, col, tip, tip]);
+      for (let v = i1; v < i1 + 4; v++) { PF.n[v * 3] = s * sx * 0.35; PF.n[v * 3 + 1] = 0.93; PF.n[v * 3 + 2] = s * sz * 0.35; } // lit from above, whichever way the leaflet winds
+    }
   }
-  PF.box(px - 0.3, py - 0.2, -0.3, px + 0.3, py + 0.25, 0.3, C(0x5a7a32));
-  RT.box(-0.22, 0, -0.22, 0.22, 2.4, 0.22, C(0x6b4e35));
-  q.setFromEuler(new THREE.Euler(0, 0.4, 0)); m.compose(new THREE.Vector3(0, 3.42, 0), q, new THREE.Vector3(1, 1, 1)); RF.boxM(m, 3.2, 2.6, 3.2, C(0xffffff));
-  q.setFromEuler(new THREE.Euler(0, 1.2, 0)); m.compose(new THREE.Vector3(0, 4.62, 0), q, new THREE.Vector3(1, 1, 1)); RF.boxM(m, 2.2, 1.8, 2.2, new THREE.Color(1.1, 1.1, 1.1));
+  if (hi) for (let k = 0; k < 4; k++) { const a = k / 4 * TAU; PF.rbox(px + Math.cos(a) * 0.22 - 0.13, py - 0.34, Math.sin(a) * 0.22 - 0.13, px + Math.cos(a) * 0.22 + 0.13, py - 0.06, Math.sin(a) * 0.22 + 0.13, C(0x6f5a2c), 0.09, true); } // coconuts
+  PF.cyl(px, py - 0.25, 0, 0.17, 0.05, 0.5, 8, C(0x5a7a32));
+  // broadleaf: tapered trunk, two boughs, a crown of lumpy leaf masses darker on their undersides
+  RT.cyl(0, 0, 0, 0.3, 0.2, 0.5, hi ? 9 : 4, C(0x6b4e35)); RT.cyl(0, 0.5, 0, 0.2, 0.15, 2.1, hi ? 9 : 4, C(0x6b4e35));
+  if (hi) for (const [ax, az] of [[0.55, 0.25], [-0.5, -0.3]]) for (let k = 0; k < 4; k++) RT.cyl(ax * k / 3, 2.1 + k * 0.32, az * k / 3, 0.11, 0.09, 0.4, 6, C(0x6b4e35));
+  for (const [x, y, z, r] of [[0, 3.7, 0, 1.5], [1.05, 3.3, 0.35, 1.05], [-1.0, 3.4, -0.4, 1.1], [0.2, 3.25, -1.1, 1.0], [-0.25, 3.3, 1.1, 1.05], [0.15, 4.85, 0.1, 1.05]]) {
+    const g = new THREE.IcosahedronGeometry(1, hi ? 2 : 0), A = g.attributes.position;
+    const pt = i => { const v = [A.getX(i), A.getY(i), A.getZ(i)], k = r * (1 + 0.1 * Math.sin(v[0] * 7.3 + x * 9) * Math.sin(v[1] * 6.1 + y) + 0.09 * Math.sin(v[2] * 8.7 + z * 5) * Math.sin(v[0] * 11.0)); return [v, [x + v[0] * k, y + v[1] * k * 0.88, z + v[2] * k]]; };
+    for (let i = 0; i < A.count; i += 3) for (const q2 of [pt(i), pt(i + 1), pt(i + 2)]) { const [n, p] = q2, s = (0.72 + 0.4 * smooth(-0.6, 0.8, n[1])) * (0.92 + 0.16 * Math.sin(p[0] * 9 + p[1] * 7) * Math.sin(p[2] * 8)); RF.idx.push(RF.p.length / 3); RF.p.push(...p); RF.n.push(...n); RF.c.push(s, s, s); RF.uv.push(1, 0); }
+  }
   return { palm: [PT.build(), PF.build()], round: [RT.build(), RF.build()] };
 }
 const _tm = new THREE.Matrix4(), _tq = new THREE.Quaternion(), _te = new THREE.Euler(), _tv = new THREE.Vector3(), _ts = new THREE.Vector3(), _tc = new THREE.Color();
@@ -222,28 +245,26 @@ function treeMatrix(T) {
   return _tm.compose(_tv, _tq, _ts);
 }
 function buildTrees() {
-  const tpl = treeTemplates();
+  const tpl = treeTemplates(true), far = treeTemplates(false);
   TREES.tpl = tpl;
   TREES.trunkMat = swayMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), false);
   TREES.leafMat = swayMat(envMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), 0.5), true);
   for (const kind of ['palm', 'round']) {
     const list = treeList.filter(t => t.kind === kind);
     list.forEach((t, i) => { t.i = i; t.y = heightAt(t.x, t.z); });
-    const trunk = new THREE.InstancedMesh(tpl[kind][0], TREES.trunkMat, list.length), leaves = new THREE.InstancedMesh(tpl[kind][1], TREES.leafMat, list.length);
+    const trunk = new LodInstances(tpl[kind][0], far[kind][0], TREES.trunkMat, list.length, 95), leaves = new LodInstances(tpl[kind][1], far[kind][1], TREES.leafMat, list.length, 95);
     for (const t of list) {
-      treeMatrix(t); trunk.setMatrixAt(t.i, _tm); leaves.setMatrixAt(t.i, _tm);
+      treeMatrix(t); trunk.set(t.i, _tm); leaves.set(t.i, _tm);
       if (kind === 'palm') _tc.setRGB(0.9 * t.tint, t.tint, 0.9 * t.tint); else _tc.copy(t.col);
-      leaves.setColorAt(t.i, _tc);
+      leaves.color(t.i, _tc);
     }
-    for (const im of [trunk, leaves]) { im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; scene.add(im); }
     TREES.meshes[kind] = [trunk, leaves];
   }
 }
 function setTreeVisible(T, on) {
   const [trunk, leaves] = TREES.meshes[T.kind];
   if (on) treeMatrix(T); else _tm.makeScale(0, 0, 0);
-  trunk.setMatrixAt(T.i, _tm); leaves.setMatrixAt(T.i, _tm);
-  trunk.instanceMatrix.needsUpdate = leaves.instanceMatrix.needsUpdate = true;
+  trunk.set(T.i, _tm); leaves.set(T.i, _tm);
 }
 function breakTree(T, ix, iz, spd) {
   if (!T || T.broken) return;
@@ -319,7 +340,8 @@ function buildBushes() {
     }
   }
   for (let z = BASE.z0 + 16; z < BASE.z1 - 16; z += 9) for (const x of [BASE.x0 + 10, BASE.x1 - 12]) if (Math.abs(z - CAUSE.z) > 14) spots.push([x + rand(-4, 4), z, rand(0.6, 1.2), 0x6b7a3a]);
-  const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.9, 0), swayMat(envMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, flatShading: true }), 0.4), true), spots.length);
+  const bg0 = new THREE.IcosahedronGeometry(0.9, 1); { const a = bg0.attributes, v = a.position; for (let i = 0; i < v.count; i++) { const x = v.getX(i), y = v.getY(i), z = v.getZ(i), k = 1 + 0.14 * Math.sin(x * 7 + z * 3) * Math.sin(y * 6 + x * 2); v.setXYZ(i, x * k, y * k, z * k); a.uv.setXY(i, 1, 0); } } // lumpy, leafy
+  const im = new THREE.InstancedMesh(bg0, swayMat(envMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), 0.4), true), spots.length);
   const m = new THREE.Matrix4(), c = new THREE.Color();
   spots.forEach(([x, z, s, col], i) => { m.makeScale(s * 1.3, s * 0.85, s * 1.3); m.setPosition(x, heightAt(x, z) + s * 0.45, z); im.setMatrixAt(i, m); c.set(col); im.setColorAt(i, c); });
   im.castShadow = true; im.receiveShadow = true; scene.add(im);

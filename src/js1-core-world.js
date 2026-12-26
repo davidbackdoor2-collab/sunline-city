@@ -22,6 +22,28 @@ let TOUCH_UI = AUTO_TOUCH;
 if (TOUCH_UI) document.body.classList.add('touch');
 
 // ---------- renderer ----------
+// soft sun shadows (High and Ultra): find what blocks the sun, then blur by how far away it is, so shadows are crisp where
+// things touch and soft further out. A light with shadow.radius <= 1.5 keeps three.js's plain filter
+{
+  const K = 'shadowmap_pars_fragment', A = '#elif defined( SHADOWMAP_TYPE_PCF_SOFT )', Z = '#elif defined( SHADOWMAP_TYPE_VSM )', F = 'float getShadow(';
+  const s = THREE.ShaderChunk[K];
+  if ([A, Z, F].every(q => s.split(q).length === 2)) THREE.ShaderChunk[K] = s.replace(F, `float softShadow( sampler2D map, float texel, float search, vec3 sc ) {
+    float a = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) * 6.2831853, avg = 0.0, n = 0.0, lit = 0.0;
+    for ( int i = 0; i < 12; i ++ ) {
+      float t = a + float( i ) * 2.3999632, d = unpackRGBAToDepth( texture2D( map, sc.xy + vec2( cos( t ), sin( t ) ) * sqrt( ( float( i ) + 0.5 ) / 12.0 ) * search ) );
+      if ( d < sc.z ) { avg += d; n += 1.0; }
+    }
+    if ( n < 0.5 ) return 1.0;
+    if ( n > 11.5 ) return 0.0;
+    float pen = clamp( ( sc.z - avg / n ) * 0.09, 1.3 * texel, search );
+    for ( int i = 0; i < 16; i ++ ) {
+      float t = a + float( i ) * 2.3999632;
+      lit += step( sc.z, unpackRGBAToDepth( texture2D( map, sc.xy + vec2( cos( t ), sin( t ) ) * sqrt( ( float( i ) + 0.5 ) / 16.0 ) * pen ) ) );
+    }
+    return lit / 16.0;
+  }
+  ` + F).replace(A, A + '\n if ( shadowRadius > 1.5 ) { shadow = softShadow( shadowMap, 1.0 / shadowMapSize.x, shadowRadius / shadowMapSize.x, shadowCoord.xyz ); } else {').replace(Z, '}\n' + Z);
+}
 const renderer = new THREE.WebGLRenderer({ antialias: !IS_TOUCH, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.5 : 1.75));
 renderer.setSize(innerWidth, innerHeight);
@@ -387,19 +409,48 @@ const _cc = {};
 const C = (hex) => _cc[hex] || (_cc[hex] = new THREE.Color(hex));
 const CV = (hex, amt) => new THREE.Color(hex).multiplyScalar(1 - amt / 2 + srand() * amt);
 class Geo {
-  constructor() { this.p = []; this.n = []; this.c = []; this.uv = []; this.idx = []; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.uv = []; this.idx = []; this.f = null; this.fv = [40, 0, 4, 4]; } // f: per-vertex facade data (buildings only)
   quad(a, b, c, d, col, uvs, cols) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     const i = this.p.length / 3, U = uvs || Q0;
-    for (let k = 0; k < 4; k++) { const v = [a, b, c, d][k], cc = cols ? cols[k] : col; this.p.push(v[0], v[1], v[2]); this.n.push(nx, ny, nz); this.c.push(cc.r, cc.g, cc.b); this.uv.push(U[k * 2], U[k * 2 + 1]); }
+    for (let k = 0; k < 4; k++) { const v = [a, b, c, d][k], cc = cols ? cols[k] : col; this.p.push(v[0], v[1], v[2]); this.n.push(nx, ny, nz); this.c.push(cc.r, cc.g, cc.b); this.uv.push(U[k * 2], U[k * 2 + 1]); if (this.f) this.f.push(...this.fv); }
     this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  }
+  // round column or cone with smooth sides; `cap` colours the top
+  cyl(x, y, z, r0, r1, h, n, col, cap) {
+    const s = (r0 - r1) / h, l = Math.hypot(1, s), at = (k, r, yy) => [x + Math.cos(k / n * TAU) * r, yy, z + Math.sin(k / n * TAU) * r], nm = k => [Math.cos(k / n * TAU) / l, s / l, Math.sin(k / n * TAU) / l];
+    for (let k = 0; k < n; k++) { this.quadN(at(k, r0, y), at(k + 1, r0, y), at(k + 1, r1, y + h), at(k, r1, y + h), col, nm(k), nm(k + 1), nm(k + 1), nm(k)); if (cap) this.triO([x, y + h, z], at(k, r1, y + h), at(k + 1, r1, y + h), cap, [0, 1, 0]); }
+  }
+  // surface of revolution about the y axis from a [radius, y, colour?] profile, shaded smooth
+  lathe(pts, n, col) {
+    const N = pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dr = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dr, dy) || 1; return [dy / l, -dr / l]; });
+    for (let i = 0; i + 1 < pts.length; i++) for (let k = 0; k < n; k++) {
+      const V = (j, q) => [Math.cos(q / n * TAU) * pts[j][0], pts[j][1], Math.sin(q / n * TAU) * pts[j][0]], M = (j, q) => [Math.cos(q / n * TAU) * N[j][0], N[j][1], Math.sin(q / n * TAU) * N[j][0]];
+      this.quadN(V(i, k), V(i, k + 1), V(i + 1, k + 1), V(i + 1, k), pts[i][2] || col, M(i, k), M(i, k + 1), M(i + 1, k + 1), M(i + 1, k));
+    }
+  }
+  // box with properly round edges: each face is a grid whose corner strips are pushed onto an ellipsoid. r: one radius or one per axis
+  softbox(x0, y0, z0, x1, y1, z1, col, r, n) {
+    const c = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], h = [(x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2], rr = h.map((v, k) => Math.min(r.length ? r[k] : r, v * 0.92)), e = h.map((v, k) => v - rr[k]), t = [];
+    for (let k = 0; k <= n; k++) t.push(Math.tan(k / n * Math.PI / 4));
+    const lines = a => [...t.map(v => -e[a] - v * rr[a]).reverse(), ...t.map(v => e[a] + v * rr[a])], m = 2 * n + 2;
+    for (let a = 0; a < 3; a++) for (const s of [-1, 1]) {
+      const u = (a + 1) % 3, v = (a + 2) % 3, U = lines(u), V = lines(v), i0 = this.p.length / 3;
+      for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) {
+        const p = []; p[a] = s * h[a]; p[u] = U[i]; p[v] = V[j];
+        const q = p.map((w, k) => clamp(w, -e[k], e[k])), d = p.map((w, k) => (w - q[k]) / rr[k]), l = Math.hypot(d[0], d[1], d[2]) || 1, g = Math.hypot(d[0] / rr[0], d[1] / rr[1], d[2] / rr[2]) || 1;
+        for (let k = 0; k < 3; k++) { this.p.push(c[k] + q[k] + d[k] / l * rr[k]); this.n.push(d[k] / rr[k] / g); }
+        this.c.push(col.r, col.g, col.b); this.uv.push(0, 0);
+      }
+      for (let i = 0; i + 1 < m; i++) for (let j = 0; j + 1 < m; j++) { const A = i0 + i * m + j, B = A + m; if (s > 0) this.idx.push(A, B, B + 1, A, B + 1, A + 1); else this.idx.push(A, B + 1, B, A, A + 1, B + 1); }
+    }
   }
   tri(a, b, c, col) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1;
     const i = this.p.length / 3;
-    for (const v of [a, b, c]) { this.p.push(v[0], v[1], v[2]); this.n.push(nx / l, ny / l, nz / l); this.c.push(col.r, col.g, col.b); this.uv.push(0, 0); }
+    for (const v of [a, b, c]) { this.p.push(v[0], v[1], v[2]); this.n.push(nx / l, ny / l, nz / l); this.c.push(col.r, col.g, col.b); this.uv.push(0, 0); if (this.f) this.f.push(...this.fv); }
     this.idx.push(i, i + 1, i + 2);
   }
   // box with bevelled edges: every facet of the hull of the 24 corner points pulled in by r (6 faces, 12 bevels, 8 corner triangles)
@@ -439,35 +490,44 @@ class Geo {
   }
   // car-body shell: a closed side profile pts [z, y, halfWidth, colour?] extruded across x with edges rounded by b.
   // Strip i (pts[i] -> pts[i+1]) is pts[i]'s colour (or bodyCol), the rounded edges are bodyCol, the two flanks capCol
-  loft(pts, b, bodyCol, capCol) {
-    const n = pts.length, E = [], J = [];
+  loft(raw, b, bodyCol, capCol) {
+    const pts = [], R = raw.length; // round every corner of the profile with a short arc
+    for (let i = 0; i < R; i++) {
+      const p = raw[i], a = raw[(i - 1 + R) % R], c = raw[(i + 1) % R], la = Math.hypot(a[0] - p[0], a[1] - p[1]), lc = Math.hypot(c[0] - p[0], c[1] - p[1]);
+      const d = Math.min(0.13, la * 0.4, lc * 0.4), A = [p[0] + (a[0] - p[0]) / la * d, p[1] + (a[1] - p[1]) / la * d], B = [p[0] + (c[0] - p[0]) / lc * d, p[1] + (c[1] - p[1]) / lc * d];
+      const col = (a[3] || bodyCol) === (p[3] || bodyCol) ? p[3] : null;
+      for (let k = 0; k <= 3; k++) { const t = k / 3, u = 1 - t; pts.push([u * u * A[0] + 2 * u * t * p[0] + t * t * B[0], u * u * A[1] + 2 * u * t * p[1] + t * t * B[1], p[2], k === 3 ? p[3] : col]); }
+    }
+    const n = pts.length, E = [], J = [], SEG = 3;
     let area = 0; for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
     const sg = area > 0 ? 1 : -1;
     for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n], dz = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dz, dy) || 1; E.push([sg * dy / l, -sg * dz / l]); } // outward [nz, ny] per edge
     const avg = (a, c) => { const z = a[0] + c[0], y = a[1] + c[1], l = Math.hypot(z, y) || 1; return [z / l, y / l]; };
     for (let i = 0; i < n; i++) J.push(avg(E[(i - 1 + n) % n], E[i]));
-    const V = pts.map((p, i) => ({ e: [p[2], p[1] - J[i][1] * b, p[0] - J[i][0] * b], t: [p[2] - b, p[1], p[0]] })); // edge point (on the flank), top point
+    const V = pts.map((p, i) => { const r = []; for (let q = 0; q <= SEG; q++) { const a = q / SEG * Math.PI / 2, f = b - b * Math.sin(a); r.push([p[2] - b + b * Math.cos(a), p[1] - J[i][1] * f, p[0] - J[i][0] * f]); } return { r, e: r[0], t: r[SEG] }; }); // from the flank (e) over the rounded edge to the top (t)
     const N3 = q => [0, q[1], q[0]], X = (v, s) => [s * v[0], v[1], v[2]];
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, e = E[i], col = pts[i][3] || bodyCol;
       // gentle bends shade smooth, sharp ones keep a crease
       const ns = N3(E[(i - 1 + n) % n][0] * e[0] + E[(i - 1 + n) % n][1] * e[1] > 0.75 ? J[i] : e), ne = N3(e[0] * E[j][0] + e[1] * E[j][1] > 0.75 ? J[j] : e);
       this.quadN(X(V[i].t, -1), X(V[i].t, 1), X(V[j].t, 1), X(V[j].t, -1), col, ns, ns, ne, ne);
-      for (const s of [-1, 1]) this.quadN(X(V[i].e, s), X(V[i].t, s), X(V[j].t, s), X(V[j].e, s), bodyCol, [s, 0, 0], ns, ne, [s, 0, 0]);
+      for (const s of [-1, 1]) for (let q = 0; q < SEG; q++) { const M = (m, k) => { const a = k / SEG * Math.PI / 2; return [s * Math.cos(a), m[1] * Math.sin(a), m[2] * Math.sin(a)]; }; this.quadN(X(V[i].r[q], s), X(V[i].r[q + 1], s), X(V[j].r[q + 1], s), X(V[j].r[q], s), bodyCol, M(ns, q), M(ns, q + 1), M(ne, q + 1), M(ne, q)); }
     }
     const m = [0, 1, 2].map(k => V.reduce((q, v) => q + v.e[k], 0) / n);
     for (const s of [-1, 1]) for (let i = 0; i < n; i++) this.triO(X(m, s), X(V[i].e, s), X(V[(i + 1) % n].e, s), capCol, [s, 0, 0]);
   }
   box(x0, y0, z0, x1, y1, z1, col, o) {
     o = o || {};
-    if (o.round && Math.min(x1 - x0, y1 - y0, z1 - z0) >= 0.09) return this.rbox(x0, y0, z0, x1, y1, z1, col, o.round, o.bottom);
+    const thin = Math.min(x1 - x0, y1 - y0, z1 - z0);
+    if (o.soft && thin >= 0.025) return this.softbox(x0, y0, z0, x1, y1, z1, col, o.soft, o.seg || (thin >= 0.24 ? 2 : 1));
+    if (o.round && thin >= 0.09) return this.rbox(x0, y0, z0, x1, y1, z1, col, o.round, o.bottom);
     const X = [x0, x1], Y = [y0, y1], Z = [z0, z1];
     for (const f of FACES) {
       const k = f[4];
       if (k === 'b' && !o.bottom) continue;
       if (k === 't' && o.noTop) continue;
       const pts = [0, 1, 2, 3].map(q => [X[f[q][0]], Y[f[q][1]], Z[f[q][2]]]);
-      let uvs = null;
+      let uvs = this.f ? ROOFUV : null;
       if (o.uv) {
         if (k === 't' || k === 'b') uvs = ROOFUV;
         else {
@@ -493,12 +553,18 @@ class Geo {
     }
   }
   flat(x0, z0, x1, z1, y, col) { this.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], col); }
-  build() {
+  build(compact) { // compact: no uv, byte normals and colours (under half the memory)
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    if (compact) {
+      const N = this.n, K = this.c, a = new Int8Array(N.length), b = new Uint8ClampedArray(K.length); for (let i = 0; i < N.length; i++) { a[i] = Math.round(N[i] * 127); b[i] = K[i] * 255; }
+      g.setAttribute('normal', new THREE.BufferAttribute(a, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(b.buffer), 3, true));
+      g.setIndex(this.idx); g.computeBoundingSphere(); return g;
+    }
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    if (this.f) g.setAttribute('fac', new THREE.Float32BufferAttribute(this.f, 4));
     g.setIndex(this.idx); g.computeBoundingSphere();
     return g;
   }
@@ -569,7 +635,7 @@ const DCOL = {
 };
 const CONT = [0xc0392b, 0x2e86c1, 0x27ae60, 0xd68910, 0x7d3c98, 0x839192, 0x16a085, 0xe67e22];
 
-const bg = new Geo();   // textured buildings
+const bg = new Geo(); bg.f = [];   // building walls, drawn by the wall shader
 const sg = new Geo();   // static vertex-coloured scenery
 const mg = new Geo();   // road markings
 const mapRects = [];     // for the minimap: [x0,z0,x1,z1,colour]
@@ -577,25 +643,23 @@ const parkSpots = [];    // parked-car spots {x,z,h}
 const signs = [];
 const pedBlocks = [];
 
-function addBuilding(x0, z0, x1, z1, h, col, roofCol) {
-  const ou = Math.floor(srand() * 8) / 8, ov = Math.floor(srand() * 8) / 8;
-  bg.box(x0, 0, z0, x1, h, z1, col, { uv: { tu: 32, tv: 28, ou, ov }, top: roofCol || C(0x77736e), ao: 0.55 });
+// o: { style, shops (street sides get shopfronts), plain (keep the walls clear for signs), front (ground floor kind of the -z side), gear: false (keep the roof clear) }
+function addBuilding(x0, z0, x1, z1, h, col, roofCol, o) {
+  srand(); srand(); if (h > 9 && srand() < 0.65) for (let k = 0; k < 5; k++) srand(); // these fixed the old look; the draws stay so the layout after them does not move
   addCollider(x0, z0, x1, z1, h, 'b');
   mapRects.push([x0, z0, x1, z1, 'b']);
-  if (h > 9 && srand() < 0.65) { // rooftop clutter
-    const w = Math.min(x1 - x0, z1 - z0);
-    const cx = lerp(x0 + 3, x1 - 3, srand()), cz = lerp(z0 + 3, z1 - 3, srand());
-    sg.box(cx - w * 0.12, h, cz - w * 0.1, cx + w * 0.12, h + 1.6 + srand() * 2, cz + w * 0.1, CV(0x9a958e, 0.2));
-    if (srand() < 0.3) sg.box(x0 + 1, h, z0 + 1, x0 + 3.5, h + 4.5, z0 + 3.5, C(0x6d5a48));
-  }
+  o = Object.assign({ style: FAC.plaster, gear: true }, o);
+  const R = bdRand(x0, z0); if (o.style === FAC.brick) col = C(BRICKS[Math.floor(R() * BRICKS.length)]);
+  raise({ x0, z0, x1, z1 }, 0, h, col, roofCol || C(0x77736e), o.style, R, o);
 }
-function tower(x0, z0, x1, z1, h, col) {
-  addBuilding(x0, z0, x1, z1, h, col, C(0x6d6a66));
+function tower(x0, z0, x1, z1, h, col, o) {
+  const R = bdRand(x0 + 5, z0), q = R(); o = Object.assign({ style: q < 0.42 ? FAC.glass : q < 0.7 ? FAC.concrete : FAC.stone }, o);
+  addBuilding(x0, z0, x1, z1, h, col, C(0x6d6a66), o);
   let ins = 2 + srand() * 3, hh = h, steps = srand() < 0.6 ? 1 + Math.floor(srand() * 2) : 0;
   while (steps-- > 0 && (x1 - x0) - ins * 2 > 8) {
     const add = 8 + srand() * 22;
-    const ou = Math.floor(srand() * 8) / 8;
-    bg.box(x0 + ins, hh, z0 + ins, x1 - ins, hh + add, z1 - ins, col, { uv: { tu: 32, tv: 28, ou, ov: 0 }, top: C(0x6d6a66), ao: 0.78, aoH: 2.5 });
+    srand();
+    raise({ x0: x0 + ins, z0: z0 + ins, x1: x1 - ins, z1: z1 - ins }, hh, hh + add, col, C(0x6d6a66), o.style, R, { gear: true });
     addCollider(x0 + ins, z0 + ins, x1 - ins, z1 - ins, hh + add, 'b');
     hh += add; ins += 2 + srand() * 3;
   }
@@ -792,7 +856,7 @@ function buildWorld() {
     let ped = true;
     if (dk === 'downtown' || dk === 'bank') {
       if (dk === 'bank') {
-        tower(ix0 + 4, iz0 + 14, ix1 - 4, iz1 - 4, 74, C(0xc9c1ae));
+        tower(ix0 + 4, iz0 + 14, ix1 - 4, iz1 - 4, 74, C(0xc9c1ae), { style: FAC.stone, plain: true });
         sg.box(ix0, 0.18, iz0, ix1, 0.24, iz0 + 14, C(0xd9d0bf)); // plaza
         for (let k = 0; k < 5; k++) sg.box(ix0 + 8 + k * 10, 0.24, iz0 + 12, ix0 + 9.5 + k * 10, 9, iz0 + 13.5, C(0xefe9dc));
         sign('HARBOR TRUST', cx, 12, iz0 + 13.9, Math.PI, 26, 3.2, '#1f2a44', '#f7e7b0');
@@ -807,14 +871,14 @@ function buildWorld() {
         const lx0 = ix0 + a * 20, lz0 = iz0 + b * 20;
         if (srand() < 0.16) { roundTree(lx0 + 10, lz0 + 10, 0.9 + srand() * 0.4); continue; }
         const sh = srand() * 3;
-        addBuilding(lx0 + 1.5 + sh, lz0 + 1.5, lx0 + 18.5, lz0 + 18.5 - sh, 7 + Math.pow(srand(), 1.3) * 18, CV(spick(DCOL.res), 0.14), C(spick([0x8a5a44, 0x6d6a66, 0x9a4a3a])));
+        addBuilding(lx0 + 1.5 + sh, lz0 + 1.5, lx0 + 18.5, lz0 + 18.5 - sh, 7 + Math.pow(srand(), 1.3) * 18, CV(spick(DCOL.res), 0.14), C(spick([0x8a5a44, 0x6d6a66, 0x9a4a3a])), { style: [FAC.brick, FAC.brick, FAC.plaster, FAC.plaster, FAC.concrete][(i * 7 + j * 3 + a * 5 + b * 11) % 5], shops: (i + j + a + b) % 3 !== 0 });
       }
     } else if (dk === 'beach' || dk === 'diner') {
       for (let a = 0; a < 2; a++) for (let b = 0; b < 3; b++) {
         const lx0 = ix0 + a * 30, lz0 = iz0 + b * 20;
         if (dk === 'diner' && a === 1 && b === 0) continue;
         if (srand() < 0.12) { palm(lx0 + 15, lz0 + 10); continue; }
-        addBuilding(lx0 + 2, lz0 + 1.5, lx0 + 28, lz0 + 18.5, 6 + Math.pow(srand(), 1.5) * 12, CV(spick(DCOL.beach), 0.08), C(0xf4efe6));
+        addBuilding(lx0 + 2, lz0 + 1.5, lx0 + 28, lz0 + 18.5, 6 + Math.pow(srand(), 1.5) * 12, CV(spick(DCOL.beach), 0.08), C(0xf4efe6), { shops: true });
       }
       if (dk === 'diner') { // Rosa's: low chrome-and-mint diner facing the north road
         const dx0 = ix0 + 32, dz0 = iz0 + 2;
@@ -832,14 +896,14 @@ function buildWorld() {
       mapRects.push([ix0, iz0, ix1, iz1, 'lot']);
       const wh = CV(spick([0x8e9aa3, 0xa29a8a, 0x7f8f84, 0x9b8576]), 0.1);
       const wz0 = dk === 'docks' ? iz0 + 30 : iz0 + 32;
-      sg.box(ix0 + 2, 0.18, wz0, ix1 - 2, 11 + srand() * 3, iz1 - 2, wh, { top: C(0x6d6f73), ao: 0.55 });
+      metalBox(ix0 + 2, 0.18, wz0, ix1 - 2, 11 + srand() * 3, iz1 - 2, wh, { top: C(0x6d6f73), ao: 0.55 });
       sg.box(cx - 6, 0.2, wz0 - 0.05, cx + 6, 6, wz0 + 0.1, C(0x3a3d42));
       addCollider(ix0 + 2, wz0, ix1 - 2, iz1 - 2, 12, 'b');
       mapRects.push([ix0 + 2, wz0, ix1 - 2, iz1 - 2, 'b']);
       if (dk === 'docks') {
         for (let k = 0; k < 4; k++) {
           const sx = ix0 + 4 + k * 14, h = 1 + Math.floor(srand() * 3);
-          for (let l = 0; l < h; l++) sg.box(sx, 0.2 + l * 2.6, iz0 + 5, sx + 6, 0.2 + (l + 1) * 2.6 - 0.05, iz0 + 17, CV(spick(CONT), 0.15));
+          for (let l = 0; l < h; l++) metalBox(sx, 0.2 + l * 2.6, iz0 + 5, sx + 6, 0.2 + (l + 1) * 2.6 - 0.05, iz0 + 17, CV(spick(CONT), 0.15));
           addCollider(sx, iz0 + 5, sx + 6, iz0 + 17, 0.2 + h * 2.6, 'b');
           mapRects.push([sx, iz0 + 5, sx + 6, iz0 + 17, 'b']);
         }
@@ -862,18 +926,18 @@ function buildWorld() {
         roundTree(tx, tz, 0.8 + srand() * 0.6);
       }
     } else if (dk === 'police') {
-      addBuilding(ix0 + 4, iz0 + 18, ix1 - 4, iz1 - 4, 15, C(0xdfe6ee), C(0x2f5fa8));
+      addBuilding(ix0 + 4, iz0 + 18, ix1 - 4, iz1 - 4, 15, C(0xdfe6ee), C(0x2f5fa8), { style: FAC.concrete, plain: true });
       sg.flat(ix0, iz0, ix1, iz0 + 18, 0.2, C(0x55575c));
       sign('SUNLINE PD', cx, 11, iz0 + 17.9, Math.PI, 18, 2.6, '#1d3d7a', '#ffffff', true);
     } else if (dk === 'hospital') {
-      addBuilding(ix0 + 2, iz0 + 16, ix1 - 2, iz1 - 2, 24, C(0xf2f2ee), C(0xcfd6d6));
+      addBuilding(ix0 + 2, iz0 + 16, ix1 - 2, iz1 - 2, 24, C(0xf2f2ee), C(0xcfd6d6), { style: FAC.concrete, plain: true, gear: false });
       sg.flat(ix0, iz0, ix1, iz0 + 16, 0.2, C(0x55575c));
       sign('ST. ANSELM GENERAL', cx, 19, iz0 + 15.9, Math.PI, 26, 2.8, '#ffffff', '#1a7f5a');
       helipad(cx, (iz0 + 16 + iz1 - 2) / 2, 24.03);
       parkSpots.push({ x: cx, z: (iz0 + 16 + iz1 - 2) / 2, h: 0, type: 'heli', roof: true });
       sign('+', ix0 + 8, 19, iz0 + 15.9, Math.PI, 4, 4, '#1a9f6a', '#ffffff', true);
     } else if (dk === 'grill') {
-      for (let a = 0; a < 2; a++) addBuilding(ix0 + a * 31 + 1, iz0 + 22, ix0 + a * 31 + 28, iz1 - 2, 9 + srand() * 10, CV(spick(DCOL.res), 0.1));
+      for (let a = 0; a < 2; a++) addBuilding(ix0 + a * 31 + 1, iz0 + 22, ix0 + a * 31 + 28, iz1 - 2, 9 + srand() * 10, CV(spick(DCOL.res), 0.1), null, { style: FAC.stone, plain: true });
       sg.flat(ix0, iz0, ix1, iz0 + 22, 0.2, C(0x55575c));
       sign('SEAGRASS GRILL', ix0 + 15, 6.5, iz0 + 21.9, Math.PI, 18, 2.4, '#2d6a4f', '#fff7ec', true);
     } else if (dk === 'villa') { // Palm Hollow: low villas, pools, hedges you can vault
@@ -899,14 +963,14 @@ function buildWorld() {
         if (stairs && r === 1) continue;
         if (srand() < 0.2) continue;
         const sx = ix0 + 2 + k * 14.5, sz = iz0 + 4 + r * 19, h = 1 + Math.floor(srand() * 3);
-        for (let l = 0; l < h; l++) sg.box(sx, 0.2 + l * 2.6, sz, sx + 12, 0.2 + (l + 1) * 2.6 - 0.05, sz + 2.5, CV(spick(CONT), 0.15));
+        for (let l = 0; l < h; l++) metalBox(sx, 0.2 + l * 2.6, sz, sx + 12, 0.2 + (l + 1) * 2.6 - 0.05, sz + 2.5, CV(spick(CONT), 0.15));
         addCollider(sx, sz, sx + 12, sz + 2.5, 0.2 + h * 2.6, 'b'); mapRects.push([sx, sz, sx + 12, sz + 2.5, 'b']);
       }
       if (stairs) { // a climbable staircase of containers with a Sun Token on top
         const sz = iz0 + 23;
         for (let s = 0; s < 3; s++) {
           const sx = ix0 + 8 + s * 6;
-          for (let l = 0; l <= s; l++) sg.box(sx, 0.2 + l * 2.6, sz, sx + 6, 0.2 + (l + 1) * 2.6 - 0.05, sz + 6, CV(spick(CONT), 0.15));
+          for (let l = 0; l <= s; l++) metalBox(sx, 0.2 + l * 2.6, sz, sx + 6, 0.2 + (l + 1) * 2.6 - 0.05, sz + 6, CV(spick(CONT), 0.15));
           addCollider(sx, sz, sx + 6, sz + 6, 0.2 + (s + 1) * 2.6, 'b'); mapRects.push([sx, sz, sx + 6, sz + 6, 'b']);
         }
         TOKEN_EXTRA.push([ix0 + 23, sz + 3, 8.0 + 1.3]);
@@ -931,7 +995,7 @@ function buildWorld() {
       sg.flat(ix0, iz0, ix1, iz1, 0.2, C(0x4a4c52));
       mapRects.push([ix0, iz0, ix1, iz1, 'lot']);
       helipad(ix0 + 15, iz0 + 15, 0.23); helipad(ix0 + 45, iz0 + 15, 0.23);
-      sg.box(ix0 + 4, 0.18, iz1 - 22, ix1 - 4, 10, iz1 - 2, C(0xdfe6ee), { top: C(0x8d8f94) });
+      metalBox(ix0 + 4, 0.18, iz1 - 22, ix1 - 4, 10, iz1 - 2, C(0xdfe6ee), { top: C(0x8d8f94), ao: 0.6 });
       sg.box(cx - 12, 0.2, iz1 - 22.08, cx + 12, 7, iz1 - 21.95, C(0x3a3d42));
       addCollider(ix0 + 4, iz1 - 22, ix1 - 4, iz1 - 2, 10, 'b'); mapRects.push([ix0 + 4, iz1 - 22, ix1 - 4, iz1 - 2, 'b']);
       sign('SUNLINE AIR TOURS', cx, 8.4, iz1 - 22.12, Math.PI, 22, 2.4, '#2f7bff', '#fff7ec', true);
@@ -957,7 +1021,7 @@ function buildWorld() {
   // assemble meshes
   const [wt, we, wrm] = windowTextures();
   const bmat = addDetail(new THREE.MeshStandardMaterial({ map: wt, emissiveMap: we, emissive: 0xffffff, emissiveIntensity: 0, roughnessMap: wrm, metalnessMap: wrm, roughness: 1, metalness: 1, vertexColors: true }), 0.4, 'wall'); envMat(bmat, 0.6);
-  const bm = new THREE.Mesh(bg.build(), bmat); bm.castShadow = bm.receiveShadow = true; scene.add(bm);
+  buildBuildingMeshes(bmat);
   const smat = envMat(addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), 1.0, 'ground'), 0.15);
   const sm = new THREE.Mesh(sg.build(), smat); sm.castShadow = sm.receiveShadow = true; scene.add(sm);
   const mm = new THREE.Mesh(mg.build(), envMat(addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 0.75, 'paint'), 0.15));
