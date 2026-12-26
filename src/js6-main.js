@@ -235,6 +235,7 @@ const sfx = {
     else if (id === 'rifle') { burst(0.16, 2000, 0.5, 0.6 * g); tone(120, 0.12, 'square', 0.14 * g, null, null, 50); }
     else { burst(0.18, 2600, 0.5, 0.55 * g); tone(160, 0.1, 'square', 0.12 * g, null, null, 60); }
   },
+  backfire(x, z) { const g = att(x, z); burst(0.09, 1500, 0.7, 0.5 * g); tone(105, 0.1, 'square', 0.13 * g, null, null, 48); burst(0.06, 900, 0.8, 0.3 * g, null, null, AU.ctx && AU.ctx.currentTime + 0.09); },
   tick(x, z) { tone(1400, 0.04, 'square', 0.04 * (x == null ? 1 : att(x, z))); },
   clang(x, z, a) { const g = att(x, z) * (a || 1); tone(620, 0.4, 'triangle', 0.22 * g); tone(935, 0.32, 'triangle', 0.14 * g); burst(0.12, 3200, 1.2, 0.18 * g, 'bandpass'); },
   punch(x, z) { burst(0.09, 900, 1, 0.45 * att(x, z)); tone(110, 0.08, 'sine', 0.4 * att(x, z), null, null, 60); },

@@ -1,10 +1,10 @@
 // ---------- more vehicles: SUVs, muscle cars, buses, box trucks, Federal SUVs, army trucks, armoured vans, the Bulwark ----------
 Object.assign(VT, {
-  suv: { name: 'Ranger XL', L: 4.9, W: 2.05, H: 1.85, acc: 15, top: 42, grip: 9, steer: 0.52, mass: 1.5, hp: 1150, body: 'suv', lightY: 0.98, colors: [0x1c1c1c, 0xf2f2f2, 0x7a1f1f, 0x2c4a6e, 0x8a8f94, 0x3d5a3d, 0xc9b28f] },
+  suv: { name: 'Ranger XL', L: 4.9, W: 2.05, H: 1.85, acc: 15, top: 42, grip: 9, steer: 0.52, mass: 1.5, hp: 1150, body: 'suv', colors: [0x1c1c1c, 0xf2f2f2, 0x7a1f1f, 0x2c4a6e, 0x8a8f94, 0x3d5a3d, 0xc9b28f] },
   muscle: { name: 'Vandal 8', L: 4.8, W: 2.0, H: 1.3, acc: 25, top: 62, grip: 9.5, steer: 0.56, mass: 1.2, hp: 900, body: 'muscle', colors: [0xff6a00, 0x101010, 0x1a4dbf, 0xd11f2f, 0xe8e8e8, 0x2b7a3d, 0xffc400] },
   bus: { name: 'Metro Liner', L: 10.5, W: 2.6, H: 3.2, acc: 8, top: 27, grip: 8, steer: 0.42, mass: 4, hp: 2400, body: 'bus', lightY: 1.0, colors: [0x2f7bff, 0xff5b3a, 0x19a974] },
   boxtruck: { name: 'Haulmark Box', L: 7.2, W: 2.4, H: 3.1, acc: 9, top: 30, grip: 8, steer: 0.45, mass: 3, hp: 1900, body: 'box', lightY: 0.95, colors: [0xf2f2f2, 0xd94f2a, 0xf4b400, 0x2f7bff] },
-  fedsuv: { name: 'Federal Pursuit', L: 5.0, W: 2.1, H: 1.85, acc: 22, top: 56, grip: 10.5, steer: 0.55, mass: 1.7, hp: 1700, body: 'fed', siren: true, lightY: 0.98, colors: [0x15171c] },
+  fedsuv: { name: 'Federal Pursuit', L: 5.0, W: 2.1, H: 1.85, acc: 22, top: 56, grip: 10.5, steer: 0.55, mass: 1.7, hp: 1700, body: 'fed', siren: true, colors: [0x15171c] },
   armytruck: { name: 'Mule 6x6', L: 7.4, W: 2.5, H: 3.0, acc: 11, top: 36, grip: 9, steer: 0.45, mass: 3.4, hp: 2600, body: 'army', mil: true, lightY: 1.05, colors: [0x4b5320] },
   armored: { name: 'Vaultline Armored', L: 6.2, W: 2.35, H: 2.6, acc: 10, top: 34, grip: 8.5, steer: 0.47, mass: 3.2, hp: 4200, body: 'armored', lightY: 0.95, colors: [0x6f7a73] },
   tank: { name: 'Bulwark', L: 7.6, W: 3.5, H: 2.7, acc: 8, top: 20, grip: 14, steer: 0.9, mass: 14, hp: 3200, body: 'tank', tank: true, mil: true, colors: [0x464d30] }
@@ -57,7 +57,7 @@ function extraBody(t, part, pc, gl, dk, W, L, wr, color) {
   return false;
 }
 function extraRoofY(t, wr) {
-  return { suv: wr + 1.5, fed: wr + 1.5, muscle: wr + 0.94, bus: wr + 2.6, box: wr + 2.76, army: wr + 2.28, armored: wr + 2.32 }[t.body];
+  return { bus: wr + 2.6, box: wr + 2.76, army: wr + 2.28, armored: wr + 2.32 }[t.body];
 }
 
 // the Bulwark: tracks, a hull, and a turret that turns on its own
@@ -109,22 +109,27 @@ function dentVehicle(v, wx, wz, amt) {
   if (v.t.bike || v.t.heli || v.t.ski || v.t.tank || v.wreck || amt < 0.03 || GFX.level === 'low') return;
   if ((v.dent || 0) > 1.4) return;
   v.dent = (v.dent || 0) + amt;
-  const m = v.m.bm;
-  if (!m.userData.own) { m.geometry = m.geometry.clone(); m.userData.own = true; }
   const s = Math.sin(v.h), c = Math.cos(v.h), dx = wx - v.x, dz = wz - v.z;
   let lx = dx * c - dz * s, lz = dx * s + dz * c;
   // snap the hit point onto the body outline
   const hx = v.t.W / 2, hz = v.t.L / 2;
   if (Math.abs(lx) / hx > Math.abs(lz) / hz) lx = Math.sign(lx) * hx; else lz = Math.sign(lz) * hz;
   const nl = Math.hypot(lx, lz) || 1, nx = -lx / nl, nz = -lz / nl;
-  const pos = m.geometry.attributes.position, R = 1.25 + amt;
+  const R = 1.25 + amt, a = amt * 0.55;
+  for (const m of [v.m.bm, v.m.lm, v.m.glass]) if (m) { // lamps and glass go in with the metal
+  if (!m.userData.own) { m.geometry = (m === v.m.bm && v.m.lod ? v.m.lod[0] : m.geometry).clone(); m.userData.own = true; }
+  const pos = m.geometry.attributes.position, nor = m.geometry.attributes.normal;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const d = Math.hypot(x - lx, z - lz); if (d > R || y < 0.2) continue;
-    const f = (1 - d / R) * (1 - d / R) * amt * 0.55;
-    pos.setXYZ(i, x + nx * f + rand(-0.02, 0.02) * f, y - f * 0.25, z + nz * f);
+    const ex = x - lx, ez = z - lz, d = Math.hypot(ex, ez) || 1e-4; if (d > R || y < 0.2) continue;
+    // push the metal in with a crumple that depends only on the spot, so touching panels stay joined; tilt the normals by the same slope to keep the paint smooth
+    const q = 1 - d / R, u1 = x * 9 + y * 14 + z * 5, u2 = z * 11 - y * 8 + x * 17, w = 1 + 0.3 * Math.sin(u1) * Math.sin(u2), f = q * q * a * w, k = -2 * q / R * a / d, g1 = 0.3 * q * q * a * Math.cos(u1) * Math.sin(u2), g2 = 0.3 * q * q * a * Math.sin(u1) * Math.cos(u2);
+    pos.setXYZ(i, x + nx * f, y - f * 0.25, z + nz * f);
+    const n0 = nor.getX(i), n1 = nor.getY(i), n2 = nor.getZ(i), dn = nx * n0 - 0.25 * n1 + nz * n2, gx = k * ex + g1 * 9 + g2 * 17, gy = g1 * 14 - g2 * 8, gz = k * ez + g1 * 5 + g2 * 11;
+    const a0 = n0 - gx * dn, a1 = n1 - gy * dn, a2 = n2 - gz * dn, l = Math.hypot(a0, a1, a2) || 1; nor.setXYZ(i, a0 / l, a1 / l, a2 / l);
   }
-  pos.needsUpdate = true; m.geometry.computeVertexNormals();
+  pos.needsUpdate = nor.needsUpdate = true;
+  }
 }
 function crashDebris(v, x, y, z, imp) {
   if (GFX.level === 'low' || d2(x, z, camera.position.x, camera.position.z) > 120 * 120) return;
@@ -234,4 +239,44 @@ function addCarStreaks(m, t) {
   if (t.bike || t.heli || t.ski) return;
   const h = new THREE.Mesh(STREAK_GEO, STREAK_HEAD); h.position.set(0, 0, t.L / 2 + 0.4); h.frustumCulled = false; h.renderOrder = 4; m.beamG.add(h);
   const r = new THREE.Mesh(STREAK_GEO, STREAK_TAIL); r.position.set(0, 0, -t.L / 2 - 0.3); r.frustumCulled = false; r.renderOrder = 4; m.beamG.add(r);
+}
+
+// ---------- exhaust flames: every bike, and the sports and muscle cars. The colours run far above 1, so the bloom pass picks them up
+const FLAME_GEO = (() => { // an outer tongue and a hot core, one unit long, pointing backwards; uv = [distance from the pipe, core]
+  const p = [], n = [], uv = [], idx = [], tongue = (R, len, core) => { const S = 14, i0 = p.length / 3, K = R.length - 1; R.forEach((r, i) => { for (let k = 0; k <= S; k++) { const a = k / S * TAU, c = Math.cos(a), d = Math.sin(a); p.push(c * r, d * r, -i / K * len); n.push(c, d, 0); uv.push(i / K, core); if (i && k) { const q = i0 + i * (S + 1) + k; idx.push(q, q - 1, q - S - 2, q, q - S - 2, q - S - 1); } } }); };
+  tongue([0.03, 0.045, 0.053, 0.054, 0.051, 0.046, 0.04, 0.033, 0.026, 0.018, 0.004], 1, 0); tongue([0.021, 0.032, 0.034, 0.03, 0.023, 0.014, 0.002], 0.55, 1);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeBoundingSphere(); return g;
+})();
+const FLAMEMAT = new THREE.ShaderMaterial({
+  uniforms: { time: { value: 0 }, hdr: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+  vertexShader: `uniform float time; varying vec2 vU; varying float vF, vS; varying vec3 vP;
+void main(){ vU = uv; vP = vec3(normal.xy, uv.x); float s = time * 34.0 + modelMatrix[3].x * 3.1 + modelMatrix[3].z * 2.3; vS = s; vec3 p = position;
+  p.xy *= 1.0 + 0.28 * sin(s * 1.7 - uv.x * 9.0) * uv.x; p.xy += uv.x * uv.x * vec2(sin(s - uv.x * 7.0), cos(s * 1.3 - uv.x * 6.0)) * 0.035; p.y += uv.x * uv.x * 0.09; // hot gas rises
+  vec4 mv = modelViewMatrix * vec4(p, 1.0); vec3 e = normalize(-mv.xyz); vF = pow(abs(dot(normalize(normalMatrix * normal), e)), 1.6); float along = dot(normalize(normalMatrix * vec3(0.0, 0.0, 1.0)), e); vF = mix(vF, 0.36, along * along); /* seen from behind, look down into the fire */ gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float hdr; varying vec2 vU; varying float vF, vS; varying vec3 vP;
+void main(){ float t = vU.x, q = vS * 1.9 - t * 17.0, tear = sin(q + vP.x * 3.1) * sin(q * 0.61 + vP.y * 4.3 + 1.7) * sin(t * 31.0 - vS * 2.7 + vP.x * 2.0); // licks run back along the flame
+  vec3 c = mix(vec3(0.5, 1.1, 5.0), vec3(4.6, 1.35, 0.1), smoothstep(0.02, 0.22, t)); c = mix(c, vec3(3.8, 0.42, 0.03), smoothstep(0.35, 0.95, t));
+  if (vU.y > 0.5) c = mix(vec3(2.4, 3.2, 5.5), vec3(5.0, 2.3, 0.4), smoothstep(0.0, 0.35, t));
+  float a = vF * (1.0 - smoothstep(0.45, 1.0, t + 0.45 * t * tear)) * (1.0 + 0.7 * tear * smoothstep(0.1, 0.5, t)); if (hdr < 0.5) c /= max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * a * 0.8, 1.0); }`
+});
+function addFlames(m) { if (m.tips) m.flames = m.tips.map(p => { const f = new THREE.Mesh(FLAME_GEO, FLAMEMAT); f.position.copy(p); f.visible = false; f.renderOrder = 5; m.g.add(f); return f; }); }
+// heat 0..1.6 sets how long the flames are; they answer quickly but never jump
+function setFlames(m, heat, dt) {
+  if (!m.flames) return;
+  m.heat = (m.heat || 0) + (heat - (m.heat || 0)) * (1 - Math.exp(-dt * (heat > (m.heat || 0) ? 26 : 9)));
+  for (const f of m.flames) { const k = m.heat * (0.86 + Math.random() * 0.28); f.visible = m.heat > 0.06; f.scale.set(0.85 + k * 0.95, 0.85 + k * 0.95, 0.14 + k * 0.95); }
+}
+const GEARS = [9, 18, 28, 40, 54, 999], _tip = new THREE.Vector3();
+function vehicleFlames(v, dt) {
+  const m = v.m; if (!m.flames || !dt) return;
+  const sp = Math.abs(v.vf), on = v.driver && !v.wreck && !(v.sink > 0), thr = on ? v.thr : 0, gear = GEARS.findIndex(q => sp < q);
+  v.popT = Math.max(0, (v.popT || 0) - dt); v.pop = Math.max(0, (v.pop || 0) - dt);
+  if (on && v.popT <= 0 && ((v.hot > 0 && thr < 0.35 && sp > 11) || (gear > (v.gear || 0) && gear > 1 && thr > 0.6))) { // lifting off or shifting up: unburnt fuel goes bang
+    v.pop = thr < 0.35 ? 0.26 : 0.14; v.hot = 0; v.popT = thr < 0.35 ? 0.8 : 0.3; m.g.updateMatrixWorld(); _tip.copy(m.tips[0]).applyMatrix4(m.g.matrixWorld);
+    if (d2(v.x, v.z, camera.position.x, camera.position.z) < 70 * 70) { sfx.backfire(v.x, v.z); for (let k = 0; k < 5; k++) FX.emit(_tip.x, _tip.y, _tip.z, v.vx * 0.75 - Math.sin(v.h) * 3 + rand(-0.6, 0.6), rand(-0.2, 0.9), v.vz * 0.75 - Math.cos(v.h) * 3 + rand(-0.6, 0.6), rand(0.1, 0.24), rand(0.12, 0.26), 3.2, 4.5, rand(1.8, 2.8), 0.5); }
+  }
+  v.hot = thr > 0.6 ? 0.4 : Math.max(0, (v.hot || 0) - dt); v.gear = gear;
+  const push = thr * (0.55 + 0.45 * Math.min(1, sp / 22));
+  setFlames(m, !on ? 0 : v.pop > 0 ? 1.5 : v.t.bike ? 0.24 + 0.6 * push : thr > 0.7 ? 0.7 * push : 0, dt);
+  if (m.heat > 0.3 && v.driver === 'player') { _tip.copy(m.tips[0]).applyMatrix4(m.g.matrixWorld); FX.heat(_tip.x, _tip.y, _tip.z, m.heat * rand(0.5, 0.8)); }
 }

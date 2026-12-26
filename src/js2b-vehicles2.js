@@ -8,41 +8,6 @@ Object.assign(VT, {
 });
 TRAFFIC_MIX.push('sportbike', 'dirtbike');
 for (const k in VT) VT[k].hp *= 5; // five times the original toughness
-const WHEEL_B = new THREE.CylinderGeometry(0.34, 0.34, 0.14, 14);
-
-function bikeMesh(type, color) {
-  const t = VT[type], dirt = t.body === 'dirt', wr = dirt ? 0.36 : 0.33, wz = dirt ? 0.74 : 0.72;
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const body = cgeo('bk' + type + color, G => {
-    const pc = C(color), dk = C(0x222226), ch = C(0xb8bcc2), seat = C(0x1a1a1a);
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    if (dirt) {
-      part(dk, 0.22, 0.32, 0.8, 0, 0.62, 0); part(pc, 0.36, 0.2, 0.5, 0, 0.92, 0.18); part(seat, 0.3, 0.1, 0.75, 0, 0.98, -0.3);
-      part(pc, 0.3, 0.08, 0.5, 0, 1.05, -0.72); part(pc, 0.22, 0.06, 0.5, 0, 0.84, 0.86);
-      part(ch, 0.07, 0.7, 0.07, -0.1, 0.62, 0.68); part(ch, 0.07, 0.7, 0.07, 0.1, 0.62, 0.68);
-      part(dk, 0.75, 0.05, 0.05, 0, 1.18, 0.5); part(pc, 0.3, 0.3, 0.06, 0, 1.0, 0.74); part(ch, 0.09, 0.09, 0.6, 0.17, 0.78, -0.35);
-    } else {
-      part(dk, 0.3, 0.36, 0.9, 0, 0.52, -0.02); part(pc, 0.42, 0.24, 0.5, 0, 0.84, 0.15); part(seat, 0.32, 0.1, 0.5, 0, 0.86, -0.35);
-      part(pc, 0.3, 0.16, 0.42, 0, 0.94, -0.72); part(pc, 0.48, 0.42, 0.36, 0, 0.84, 0.62); part(C(0x23384f), 0.36, 0.2, 0.06, 0, 1.12, 0.62);
-      part(ch, 0.07, 0.62, 0.07, -0.09, 0.5, 0.7); part(ch, 0.07, 0.62, 0.07, 0.09, 0.5, 0.7);
-      part(dk, 0.62, 0.05, 0.05, 0, 1.02, 0.42); part(ch, 0.1, 0.1, 0.55, 0.16, 0.42, -0.5);
-    }
-  });
-  const lights = cgeo('bkl' + type, G => {
-    const hy = dirt ? 1.0 : 0.86;
-    G.box(-0.08, hy, wz + 0.08, 0.08, hy + 0.12, wz + 0.14, C(0xfff3c4), { bottom: true });
-    G.box(-0.08, 0.95, -wz - 0.22, 0.08, 1.03, -wz - 0.16, C(0xd4202a), { bottom: true });
-  });
-  const bm = new THREE.Mesh(body, CARMAT); bm.castShadow = true; g.add(bm);
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  const wheels = [];
-  for (const sz of [1, -1]) {
-    const piv = new THREE.Group(); piv.position.set(0, wr, sz * wz);
-    const w = new THREE.Mesh(WHEEL_B, TIRE); w.rotation.z = Math.PI / 2; w.castShadow = true; if (dirt) w.scale.set(1.06, 1, 1.06);
-    piv.add(w); g.add(piv); wheels.push({ piv, w });
-  }
-  return { g, bm, lm, sirens: null, wheels, roofY: 1.2, seatY: dirt ? 1.03 : 0.91 };
-}
 function heliVMesh(type, color) {
   const g = new THREE.Group(); g.rotation.order = 'YXZ';
   const OZ = 1.8; // centre the mesh on the physics box
@@ -71,7 +36,16 @@ function heliVMesh(type, color) {
 }
 
 // riders on motorcycles
-function poseRider(m, seatY) {
+// bend a two-part limb (a upper, b lower) so that its end reaches a point given in the bike's space; out: how far the joint splays sideways
+const _lx = new THREE.Vector3(), _ld = new THREE.Vector3(), _le = new THREE.Vector3(), _lz = new THREE.Vector3(), _lm = new THREE.Matrix4(), _ln = new THREE.Matrix4();
+function reach(joint, mid, a, b, to, back, out) {
+  _lm.identity(); for (let o = joint.parent, end = false; o && !end; o = o.parent) { o.updateMatrix(); _lm.premultiply(o.matrix); end = o.userData.rig; }
+  _ld.set(...to).applyMatrix4(_lm.invert()).sub(joint.position); const D = clamp(_ld.length(), Math.abs(a - b) + 0.02, a + b - 0.004), f = back * Math.acos((D * D - a * a - b * b) / (2 * a * b));
+  mid.rotation.set(f, 0, 0); _le.set(0, -a - b * Math.cos(f), -b * Math.sin(f)).normalize(); _ld.normalize(); _lx.set(1, out, 0); _lx.addScaledVector(_ld, -_lx.dot(_ld)).normalize();
+  _ln.makeBasis(_lx, _ld, _lz.crossVectors(_lx, _ld)); _lm.makeBasis(_lz.set(1, 0, 0), _le, new THREE.Vector3().crossVectors(_lz, _le)).transpose(); joint.quaternion.setFromRotationMatrix(_ln.multiply(_lm));
+}
+function poseRider(m, vm) {
+  const seatY = vm.seatY;
   m.g.position.set(0, seatY - 0.92, -0.2); m.g.rotation.set(0.12, 0, 0);
   m.hips.position.y = 0.92; m.body.rotation.set(0.28, 0, 0);
   m.legL.rotation.set(-1.25, 0, -0.16); m.legR.rotation.set(-1.25, 0, 0.16);
@@ -79,13 +53,18 @@ function poseRider(m, seatY) {
   m.armL.rotation.set(-1.2, 0, 0.14); m.armR.rotation.set(-1.2, 0, -0.14);
   m.elbowL.rotation.set(-0.45, 0, 0); m.elbowR.rotation.set(-0.45, 0, 0);
   if (m.wmesh) m.wmesh.visible = false;
+  if (vm.fit) { // hands on the grips, feet on the pegs
+    const { lean, hand: [hx, hy, hz], foot: [fx, fy, fz] } = vm.fit; m.g.userData.rig = true; m.body.rotation.x = lean;
+    reach(m.armL, m.elbowL, 0.28, 0.31, [-hx, hy, hz], -1, 0.5); reach(m.armR, m.elbowR, 0.28, 0.31, [hx, hy, hz], -1, -0.5);
+    reach(m.legL, m.kneeL, 0.46, 0.46, [-fx, fy, fz], 1, 0.25); reach(m.legR, m.kneeR, 0.46, 0.46, [fx, fy, fz], 1, -0.25);
+  }
 }
 function setRider(v, look) {
   if (!(v.t.bike || v.t.ski) || v.rider) return;
-  const m = charMesh(look || randomLook()); poseRider(m, v.m.seatY); v.m.g.add(m.g); v.rider = m;
+  const m = charMesh(look || randomLook()); poseRider(m, v.m); v.m.g.add(m.g); v.rider = m;
 }
 function clearRider(v) { if (v.rider) { v.m.g.remove(v.rider.g); v.rider = null; } }
-function mountPlayer(v) { v.m.g.add(player.m.g); poseRider(player.m, v.m.seatY); player.m.g.visible = true; }
+function mountPlayer(v) { v.m.g.add(player.m.g); poseRider(player.m, v.m); player.m.g.visible = true; }
 function dismountPlayer() {
   const m = player.m; scene.add(m.g);
   m.g.rotation.set(0, player.h, 0); m.hips.position.y = 0.92;

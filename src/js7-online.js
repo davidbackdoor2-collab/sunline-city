@@ -83,6 +83,7 @@ function readPresence(g, pr) {
   if (vt !== g.vtype || (vt && vc !== g.vcol)) {
     if (g.veh) scene.remove(g.veh.g);
     g.veh = vt ? carMesh(vt, vc) : null; if (g.veh) { scene.add(g.veh.g); if (g.veh.beamG) g.veh.beamG.visible = true; }
+    if (vt && (VT[vt].bike || VT[vt].ski)) { const r = charMesh(GHOST_LOOKS[hero]); poseRider(r, g.veh); g.veh.g.add(r.g); }
     g.vtype = vt; g.vcol = vc;
   }
   g.vpitch = Number.isFinite(pr.vp) ? pr.vp : 0; g.vroll = Number.isFinite(pr.vr) ? pr.vr : 0; g.vspin = Number.isFinite(pr.vs) ? pr.vs : 0;
@@ -154,6 +155,7 @@ function updateGhosts(dt) {
       g.veh.g.visible = true; if (g.m) g.m.g.visible = false;
       g.veh.g.position.set(g.x, g.y, g.z); g.veh.g.rotation.set(g.vpitch, g.h, g.vroll);
       for (const wh of g.veh.wheels) wh.w.rotation.x += g.vspin * dt / 0.36;
+      lodVehicle(g.veh, true); setFlames(g.veh, VT[g.vtype].bike ? 0.3 + Math.min(0.5, Math.abs(g.vspin) / 50) : Math.abs(g.vspin) > 18 ? 0.45 : 0, dt);
       if (g.veh.rotor) { g.rot = (g.rot || 0) + dt * 30; g.veh.rotor.rotation.y = g.rot; }
     } else if (g.m) {
       g.m.g.visible = true;
