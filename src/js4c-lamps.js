@@ -3,6 +3,14 @@
 // single lamp can be hidden when it snaps and a loose copy can topple over in its place.
 const LAMP = { geo: null, ims: [], poleMat: null, dead: new THREE.MeshLambertMaterial({ color: 0x5a5a55 }), falling: [], broken: [], repairT: 0 };
 const _lm4 = new THREE.Matrix4(), _lzero = new THREE.Matrix4().makeScale(0, 0, 0), _lqa = new THREE.Quaternion(), _lqb = new THREE.Quaternion(), _lup = new THREE.Vector3(0, 1, 0), _lq2 = [];
+// volumetric cone of light under each lamp head: faint on a clear night, thick in rain
+const CONE_GEO = (() => { const g = new THREE.ConeGeometry(2.7, 5.85, 20, 1, true); g.translate(1.8, 6.05 - 5.85 / 2, 0); return g; })();
+const CONE_MAT = new THREE.ShaderMaterial({
+  uniforms: { op: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+  vertexShader: 'varying float vH; varying float vE; void main(){ vH = clamp((position.y - 0.2) / 5.85, 0.0, 1.0); vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vec3 n = normalize(normalMatrix * mat3(instanceMatrix) * normal); vE = abs(dot(n, normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform float op; varying float vH; varying float vE; void main(){ float a = mix(0.12, 1.0, vH * vH) * pow(vE, 1.6) * op; gl_FragColor = vec4(vec3(1.0, 0.84, 0.58) * a, 1.0); }'
+});
+CONE_MAT.visible = false;
 function buildLamps(lmat, pmat) {
   const pc = C(0x3b3f45), PG = new Geo(), HG = new Geo(), OG = new Geo(), r = 6.5;
   PG.box(-0.1, 0.18, -0.1, 0.1, 6.4, 0.1, pc); PG.box(-0.07, 6.3, -0.07, 1.87, 6.45, 0.07, pc);
@@ -14,7 +22,8 @@ function buildLamps(lmat, pmat) {
   const pole = new THREE.InstancedMesh(LAMP.geo.pole, LAMP.poleMat, n), head = new THREE.InstancedMesh(LAMP.geo.head, lmat, n), pool = new THREE.InstancedMesh(LAMP.geo.pool, pmat, n);
   pole.castShadow = true; pool.renderOrder = 2;
   const streak = new THREE.InstancedMesh(STREAK_GEO, STREAK_LAMP, n); streak.renderOrder = 3;
-  LAMP.ims = [pole, head, pool, streak];
+  const cone = new THREE.InstancedMesh(CONE_GEO, CONE_MAT, n); cone.renderOrder = 3;
+  LAMP.ims = [pole, head, pool, streak, cone];
   for (const im of LAMP.ims) { im.frustumCulled = false; scene.add(im); }
   for (const L of lampList) setLampMatrix(L, true);
 }

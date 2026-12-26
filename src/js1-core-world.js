@@ -522,8 +522,10 @@ function windowTextures() {
       rm.fillStyle = 'rgb(0,34,120)'; rm.fillRect(x, y, w, hh); // glass: smooth, part metallic
       g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x, y, w * 0.35, hh);
       if (Math.random() < 0.42) {
-        h.fillStyle = pick(['#ffd890', '#ffe7aa', '#fff2d2', '#ffc46a', '#cfe4ff', '#ffb98a']);
-        h.fillRect(x, y, w, hh);
+        const k = 0.45 + Math.random() * 0.55, wc = pick([[255, 196, 110], [255, 214, 140], [255, 232, 190], [255, 170, 80], [190, 215, 255], [255, 160, 110]]);
+        const lg = h.createRadialGradient(x + w * 0.5, y + hh * 0.15, 0, x + w * 0.5, y + hh * 0.15, hh * 1.1);
+        lg.addColorStop(0, `rgb(${wc.map(c => Math.round(c * k)).join(',')})`); lg.addColorStop(1, `rgb(${wc.map(c => Math.round(c * k * 0.55)).join(',')})`);
+        h.fillStyle = lg; h.fillRect(x, y, w, hh);
         h.fillStyle = 'rgba(0,0,0,.25)'; h.fillRect(x + w * 0.5, y, w * 0.08, hh);
       }
     }
@@ -954,11 +956,11 @@ function buildWorld() {
 
   // assemble meshes
   const [wt, we, wrm] = windowTextures();
-  const bmat = addDetail(new THREE.MeshStandardMaterial({ map: wt, emissiveMap: we, emissive: 0xffffff, emissiveIntensity: 0, roughnessMap: wrm, metalnessMap: wrm, roughness: 1, metalness: 1, vertexColors: true }), 0.4); envMat(bmat, 0.6);
+  const bmat = addDetail(new THREE.MeshStandardMaterial({ map: wt, emissiveMap: we, emissive: 0xffffff, emissiveIntensity: 0, roughnessMap: wrm, metalnessMap: wrm, roughness: 1, metalness: 1, vertexColors: true }), 0.4, 'wall'); envMat(bmat, 0.6);
   const bm = new THREE.Mesh(bg.build(), bmat); bm.castShadow = bm.receiveShadow = true; scene.add(bm);
-  const smat = envMat(addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), 1.0), 0.15);
+  const smat = envMat(addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), 1.0, 'ground'), 0.15);
   const sm = new THREE.Mesh(sg.build(), smat); sm.castShadow = sm.receiveShadow = true; scene.add(sm);
-  const mm = new THREE.Mesh(mg.build(), envMat(addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 0.75), 0.15));
+  const mm = new THREE.Mesh(mg.build(), envMat(addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 0.75, 'paint'), 0.15));
   mm.receiveShadow = true; scene.add(mm);
   const lmat = new THREE.MeshBasicMaterial({ color: 0x777766 });
   const pmat = new THREE.MeshBasicMaterial({ map: radialTex('rgba(255,214,150,0.55)', 'rgba(255,214,150,0)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
@@ -974,5 +976,5 @@ function buildWorld() {
   ocean.rotation.x = -Math.PI / 2; ocean.position.set(CITY / 2, WATER_Y, CITYZ / 2); ocean.receiveShadow = true; scene.add(ocean);
   const foam = new THREE.Mesh(new THREE.PlaneGeometry(6, CITYZ + 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
   foam.rotation.x = -Math.PI / 2; foam.position.set(SHORE + 9.5, WATER_Y + 0.03, CITYZ / 2); foam.visible = false; // the water shader draws the surf
-  return { bmat, lmat, pmat, wtex, foam };
+  return { bmat, lmat, pmat, wtex, foam, ocean };
 }
