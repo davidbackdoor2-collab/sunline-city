@@ -360,11 +360,11 @@ function carCabin(B) {
 }
 
 // ---------- wheels: turned tyre with grooves, forged rim, drilled-look disc. The good face looks along +y
-const RIMS = { twin: { n: 5, a: [0.19], w: [0.017, 0.023], c: 0xb4b9bf }, multi: { n: 9, a: [0], w: [0.018, 0.024], c: 0xb4b9c0 }, split: { n: 5, a: [0.26], w: [0.019, 0.019], c: 0x2a2c30, lip: 0xb9bec4 }, five: { n: 5, a: [0], w: [0.042, 0.066], c: 0xa9aeb5 }, six: { n: 6, a: [0.13], w: [0.02, 0.026], c: 0x9ea4ab }, steel: { n: 0, c: 0x1f2124 } };
+const RIMS = { twin: { n: 5, a: [0.19], w: [0.017, 0.023], c: 0xb4b9bf }, multi: { n: 9, a: [0], w: [0.018, 0.024], c: 0xb4b9c0 }, split: { n: 5, a: [0.26], w: [0.019, 0.019], c: 0x2a2c30, lip: 0xb9bec4 }, five: { n: 5, a: [0], w: [0.042, 0.066], c: 0xa9aeb5 }, six: { n: 6, a: [0.13], w: [0.02, 0.026], c: 0x9ea4ab }, steel: { n: 0, c: 0x1f2124 }, heavy: { n: 0, nuts: 10, c: 0x93979b, lip: 0x7e8286 }, drab: { n: 0, nuts: 6, matte: true, c: 0x464a31, lip: 0x3c4029 } };
 const wheelGeos = {};
 function wheelGeo(style, hi) {
   const key = style + hi; if (wheelGeos[key]) return wheelGeos[key];
-  const G = new Geo(), o = RIMS[style], m = hi ? 44 : 16, M = tint(2, o.c), lipC = tint(2, o.lip || 0xd4d8dc), grv = GAP;
+  const G = new Geo(), o = RIMS[style], m = hi ? 44 : 16, M = tint(o.matte ? 3 : 2, o.c), lipC = tint(o.matte ? 3 : 2, o.lip || 0xd4d8dc), grv = GAP;
   G.lathe(hi ? [[0.236, -0.1], [0.248, -0.118], [0.285, -0.13], [0.322, -0.125], [0.345, -0.11], [0.356, -0.09], [0.36, -0.062, grv], [0.352, -0.059, grv], [0.352, -0.047, grv], [0.36, -0.044], [0.36, -0.01, grv], [0.352, -0.007, grv], [0.352, 0.007, grv], [0.36, 0.01], [0.36, 0.044, grv], [0.352, 0.047, grv], [0.352, 0.059, grv], [0.36, 0.062], [0.356, 0.09], [0.345, 0.11], [0.322, 0.125], [0.306, 0.1285], [0.302, 0.131], [0.296, 0.1312], [0.285, 0.13], [0.262, 0.124], [0.25, 0.114]]
     : [[0.236, -0.1], [0.285, -0.13], [0.345, -0.11], [0.36, -0.062], [0.36, 0.062], [0.345, 0.11], [0.285, 0.13], [0.25, 0.114]], m, RUBBER);
   G.lathe(hi ? [[0.253, 0.106], [0.254, 0.117], [0.249, 0.121], [0.24, 0.118], [0.236, 0.106], [0.232, 0.085, GUNMETAL], [0.222, 0.03, GUNMETAL], [0.216, -0.06, GUNMETAL], [0.236, -0.105]] : [[0.253, 0.11], [0.24, 0.118, GUNMETAL], [0.216, 0]], m, lipC);
@@ -376,12 +376,15 @@ function wheelGeo(style, hi) {
       rows.push(hi ? [at(-w, y - 0.034), at(-w * 0.92, y - 0.004), at(-w * 0.55, y + 0.004), at(w * 0.55, y + 0.004), at(w * 0.92, y - 0.004), at(w, y - 0.034)] : [at(-w, y - 0.02), at(-w * 0.6, y + 0.004), at(w * 0.6, y + 0.004), at(w, y - 0.02)]);
     }
     sheet(G, rows, M, { c: [Math.cos(mid) * 0.15, 0.03, Math.sin(mid) * 0.15] });
+  } else if (o.nuts) { // truck wheel: deep dish, hand holes, a ring of nuts round a stub hub
+    G.lathe([[0.24, 0.1], [0.226, 0.062], [0.2, 0.034], [0.158, 0.036], [0.138, 0.056], [0.1, 0.058], [0.09, 0.05], [0.078, 0.062], [0.07, 0.112], [0.055, 0.122], [0.001, 0.124]], m, M);
+    if (hi) { for (let k = 0; k < 8; k++) { const a = k * TAU / 8; dome(G, [Math.cos(a) * 0.182, 0.0355, Math.sin(a) * 0.182], [0, 1, 0], 0.021, 0.001, GAP, 12); } for (let k = 0; k < o.nuts; k++) { const a = k * TAU / o.nuts; G.cyl(Math.cos(a) * 0.117, 0.054, Math.sin(a) * 0.117, 0.0095, 0.008, 0.022, 6, o.matte ? GUNMETAL : STEEL, o.matte ? GUNMETAL : STEEL); } }
   } else { // pressed steel with a ring of cooling holes and a bright centre cap
     G.lathe([[0.24, 0.085], [0.215, 0.05], [0.19, 0.045], [0.15, 0.07], [0.11, 0.078], [0.001, 0.078]], hi ? 32 : 12, M);
     for (let k = 0; k < 12 && hi; k++) { const a = k * TAU / 12; dome(G, [Math.cos(a) * 0.17, 0.0605, Math.sin(a) * 0.17], [0.5 * Math.cos(a), 1, 0.5 * Math.sin(a)], 0.018, 0.001, GAP, 10); }
   }
-  if (o.n) G.lathe([[0.066, 0.06], [0.064, 0.082], [0.056, 0.086]], hi ? 24 : 8, M); G.lathe([[0.058, 0.082], [0.055, 0.092], [0.035, 0.098], [0.001, 0.099]], hi ? 20 : 8, o.n ? GUNMETAL : CHROME);
-  if (hi) for (let k = 0; k < 5; k++) { const a = (k + 0.5) * TAU / 5; G.cyl(Math.cos(a) * 0.047 * (o.n ? 1 : 1.6), 0.08, Math.sin(a) * 0.047 * (o.n ? 1 : 1.6), 0.0085, 0.0075, 0.018, 6, STEEL, STEEL); }
+  if (o.n) G.lathe([[0.066, 0.06], [0.064, 0.082], [0.056, 0.086]], hi ? 24 : 8, M); if (!o.nuts) G.lathe([[0.058, 0.082], [0.055, 0.092], [0.035, 0.098], [0.001, 0.099]], hi ? 20 : 8, o.n ? GUNMETAL : CHROME);
+  if (hi && !o.nuts) for (let k = 0; k < 5; k++) { const a = (k + 0.5) * TAU / 5; G.cyl(Math.cos(a) * 0.047 * (o.n ? 1 : 1.6), 0.08, Math.sin(a) * 0.047 * (o.n ? 1 : 1.6), 0.0085, 0.0075, 0.018, 6, STEEL, STEEL); }
   return wheelGeos[key] = G.build();
 }
 // a seated driver, seen as a shape behind the glass

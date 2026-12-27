@@ -45,17 +45,18 @@ function reach(joint, mid, a, b, to, back, out) {
   _ln.makeBasis(_lx, _ld, _lz.crossVectors(_lx, _ld)); _lm.makeBasis(_lz.set(1, 0, 0), _le, new THREE.Vector3().crossVectors(_lz, _le)).transpose(); joint.quaternion.setFromRotationMatrix(_ln.multiply(_lm));
 }
 function poseRider(m, vm) {
-  const seatY = vm.seatY;
+  const seatY = vm.seatY; m.g.scale.setScalar(1);
   m.g.position.set(0, seatY - 0.92, -0.2); m.g.rotation.set(0.12, 0, 0);
   m.hips.position.y = 0.92; m.body.rotation.set(0.28, 0, 0);
   m.legL.rotation.set(-1.25, 0, -0.16); m.legR.rotation.set(-1.25, 0, 0.16);
   m.kneeL.rotation.set(1.4, 0, 0); m.kneeR.rotation.set(1.4, 0, 0);
   m.armL.rotation.set(-1.2, 0, 0.14); m.armR.rotation.set(-1.2, 0, -0.14);
   m.elbowL.rotation.set(-0.45, 0, 0); m.elbowR.rotation.set(-0.45, 0, 0);
+  m.head.rotation.set(-0.3, 0, 0); m.footL.rotation.set(0.15, 0, 0); m.footR.rotation.set(0.15, 0, 0); m.grip(1.25, 1.25);
   if (m.wmesh) m.wmesh.visible = false;
   if (vm.fit) { // hands on the grips, feet on the pegs
-    const { lean, hand: [hx, hy, hz], foot: [fx, fy, fz] } = vm.fit; m.g.userData.rig = true; m.body.rotation.x = lean;
-    reach(m.armL, m.elbowL, 0.28, 0.31, [-hx, hy, hz], -1, 0.5); reach(m.armR, m.elbowR, 0.28, 0.31, [hx, hy, hz], -1, -0.5);
+    const { lean, hand: [hx, hy, hz], foot: [fx, fy, fz] } = vm.fit; m.body.rotation.x = lean; m.head.rotation.x = -0.12 - lean * 0.75;
+    reach(m.armL, m.elbowL, 0.28, 0.33, [-hx, hy, hz], -1, 0.5); reach(m.armR, m.elbowR, 0.28, 0.33, [hx, hy, hz], -1, -0.5);
     reach(m.legL, m.kneeL, 0.46, 0.46, [-fx, fy, fz], 1, 0.25); reach(m.legR, m.kneeR, 0.46, 0.46, [fx, fy, fz], 1, -0.25);
   }
 }
@@ -63,12 +64,12 @@ function setRider(v, look) {
   if (!(v.t.bike || v.t.ski) || v.rider) return;
   const m = charMesh(look || randomLook()); poseRider(m, v.m); v.m.g.add(m.g); v.rider = m;
 }
-function clearRider(v) { if (v.rider) { v.m.g.remove(v.rider.g); v.rider = null; } }
+function clearRider(v) { if (v.rider) { v.m.g.remove(v.rider.g); v.rider.free(); v.rider = null; } }
 function mountPlayer(v) { v.m.g.add(player.m.g); poseRider(player.m, v.m); player.m.g.visible = true; }
 function dismountPlayer() {
   const m = player.m; scene.add(m.g);
   m.g.rotation.set(0, player.h, 0); m.hips.position.y = 0.92;
-  for (const j of [m.legL, m.legR, m.kneeL, m.kneeR, m.armL, m.armR, m.elbowL, m.elbowR, m.body]) j.rotation.set(0, 0, 0);
+  for (const j of [m.legL, m.legR, m.kneeL, m.kneeR, m.armL, m.armR, m.elbowL, m.elbowR, m.body, m.head, m.footL, m.footR]) j.rotation.set(0, 0, 0);
   setCharWeapon(m, curWeapon().id);
 }
 function ejectRider(v) {

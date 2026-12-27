@@ -94,8 +94,8 @@ function rdPose(c) {
   const ey = _rb.subVectors(P[1], P[0]); ey.addScaledVector(ex, -ex.dot(ey)).normalize();
   const ez = _rc.crossVectors(ex, ey);
   _rm.makeBasis(ex, ey, ez); m.g.quaternion.setFromRotationMatrix(_rm);
-  m.g.position.copy(P[0]).addScaledVector(ey, -0.92);
-  m.hips.position.y = 0.92; m.body.rotation.set(0, 0, 0);
+  m.g.position.copy(P[0]).addScaledVector(ey, -0.92 * m.g.scale.y);
+  m.hips.position.y = 0.92; m.body.rotation.set(0, 0, 0); m.head.rotation.set(0.12, 0.25, 0); m.footL.rotation.x = m.footR.rotation.x = 0.45; m.grip(0.5, 0.4);
   _rQ.copy(m.g.quaternion).invert();
   const limb = (a, b, d, piv, kid) => {
     _ra.subVectors(P[b], P[a]).normalize().applyQuaternion(_rQ); piv.quaternion.setFromUnitVectors(_rDown, _ra);

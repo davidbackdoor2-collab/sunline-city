@@ -2,7 +2,7 @@
 // Plays on New game only. Skip with the button, Esc or Enter.
 const INTRO = { on: false, t: 0, bus: null, bz: 0, left: false, cards: {}, look: new THREE.Vector3(), cine: { p: new THREE.Vector3(), q: new THREE.Quaternion() } };
 const INTRO_BUS = { x: CITY + LANE, stopZ: PIERZ + 26 };
-const INTRO_DOOR = [INTRO_BUS.x + 1.85, INTRO_BUS.stopZ - 3.6];
+const INTRO_DOOR = [INTRO_BUS.x + 1.85, INTRO_BUS.stopZ - 4.2];
 const INTRO_SPOT = [CITY + HR + 1.4, INTRO_BUS.stopZ - 4.4];
 const INTRO_END = 19.2, INTRO_STOPPED = 14.9, INTRO_LEAVE = 16.7, INTRO_BLEND = 17.5;
 const INTRO_CARDS = [['ic1', 0.7, 4.9], ['ic2', 6.3, 10.0], ['ic3', 11.3, 15.4]];

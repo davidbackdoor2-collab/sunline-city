@@ -1,7 +1,7 @@
 // ---------- heroes (both original characters) ----------
 const HEROES = {
-  ray: { name: 'Ray', look: { skin: 0xc68b5e, shirt: 0xff5b3a, pants: 0x27364f, hair: 0x1b1209, shoes: 0xfafafa }, perk: 'Brawler', perkText: 'Fists and bat hit 30% harder.', bio: "Rosa's grandkid, ex-boxer" },
-  dani: { name: 'Dani', look: { skin: 0x7a4a2e, shirt: 0x2f7bff, pants: 0xd8c3a0, hair: 0xf1e6c8, shoes: 0xff5b3a, puff: true }, perk: 'Stunt rider', perkText: 'Double stunt payouts and 35% less crash damage.', bio: "Rosa's other grandkid, ex-stunt rider" }
+  ray: { name: 'Ray', look: { skin: 0xbd8c68, shirt: 0xc8452c, pants: 0x27364f, denim: true, hair: 0x1b1209, shoes: 0xfafafa, fem: false, face: 1, stubble: 0.7, age: 0.25 }, perk: 'Brawler', perkText: 'Fists and bat hit 30% harder.', bio: "Rosa's grandkid, ex-boxer" },
+  dani: { name: 'Dani', look: { skin: 0x74503a, shirt: 0x2f7bff, pants: 0xd8c3a0, hair: 0xa06a30, shoes: 0xff5b3a, puff: true, fem: true, face: 2 }, perk: 'Stunt rider', perkText: 'Double stunt payouts and 35% less crash damage.', bio: "Rosa's other grandkid, ex-stunt rider" }
 };
 function hero() { return HEROES[settings.hero] || HEROES.ray; }
 function setHero(id) {
@@ -9,7 +9,7 @@ function setHero(id) {
   settings.hero = id;
   if (!player.m) return;
   const vis = player.m.g.visible;
-  scene.remove(player.m.g);
+  scene.remove(player.m.g); player.m.free();
   player.m = charMesh(HEROES[id].look); player.m.heroId = id;
   scene.add(player.m.g); player.m.g.visible = vis;
   setCharWeapon(player.m, curWeapon().id);
@@ -49,12 +49,19 @@ function weaponGeo(id) {
     }
   });
 }
+// where each thing is gripped (point in its own shape), its size, and how far along it the other hand holds
+const HOLD = { bat: [-0.62, 0, 0.95], pistol: [-0.65, -0.08, 0.68, -0.66], smg: [-0.79, -0.13, 0.85, -0.98], shotgun: [-0.62, -0.02, 0.9, -0.92], rifle: [-0.89, -0.11, 0.85, -1.18], grenade: [-0.67, 0, 0.55], phone: [-0.68, 0, 1], brief: [-0.63, 0, 1], sbag: [-0.61, 0, 1],
+  knife: [-0.61, 0, 0.85], revolver: [-0.61, -0.09, 0.72, -0.62], dmr: [-0.92, -0.1, 0.8, -1.25], sniper: [-0.9, -0.08, 0.8, -1.2], lmg: [-0.88, -0.14, 0.85, -1.2], minigun: [-0.53, -0.2, 0.9, -0.95], rpg: [-0.86, -0.08, 0.95, -1.2] };
 function setCharWeapon(m, id) {
   if (!m) return;
-  if (!m.wmesh) { m.wmesh = new THREE.Mesh(BOX, CHARMAT); m.wmesh.castShadow = true; m.elbowR.add(m.wmesh); m.wmesh.position.y = 0.28; }
+  if (!m.wmesh) { m.wmesh = new THREE.Mesh(BOX, CHARMAT); m.wmesh.castShadow = true; m.elbowR.add(m.wmesh); }
   const on = !!id && id !== 'fists';
   m.wmesh.visible = on;
-  if (on && m.wid !== id) { m.wmesh.geometry = weaponGeo(id); m.wid = id; }
+  if (m.wid === (on ? id : null)) return;
+  m.wid = on ? id : null; m.fore = null; if (!on) return;
+  const [y, z, k, fore] = HOLD[id] || [-0.62, 0, 1], [px, py, pz] = m.palm;
+  m.wmesh.geometry = weaponGeo(id); m.wmesh.scale.setScalar(k); m.wmesh.position.set(px, py - y * k, pz - z * k);
+  if (fore) m.fore = [px + 0.02, py + (fore - y) * k, pz + (TWO_HANDED[id] ? -z * k - 0.045 : -0.02)];
 }
 function selectWeapon(i, quiet) {
   if (!canUse(i)) {
@@ -109,7 +116,7 @@ function fireGun(w) {
   player.ammo[w.id]--; player.cd = w.cd; player.aimT = 0.45;
   camera.getWorldDirection(_dir);
   const o = camera.position, fx = Math.sin(player.h), fz = Math.cos(player.h), rx = -fz, rz = fx;
-  const gx = player.x + fx * 0.65 + rx * 0.33, gy = player.y + 1.38, gz = player.z + fz * 0.65 + rz * 0.33;
+  const gx = player.x + fx * 0.85 + rx * 0.15, gy = player.y + 1.46, gz = player.z + fz * 0.85 + rz * 0.15;
   const n = w.pellets || 1, assist = (TOUCH_UI || PAD.on) ? 0.12 : 0.04, sp = (w.scope && !player.aimHeld) ? w.hip : w.spread * (player.aimHeld ? 0.6 : 1) * (w.heavy && Math.hypot(player.vx, player.vz) > 1 ? 1.6 : 1);
   let hitAny = false;
   for (let k = 0; k < n; k++) {

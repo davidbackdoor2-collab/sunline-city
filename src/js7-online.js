@@ -56,7 +56,7 @@ function newGhost(p) {
   const tag = document.createElement('div'); tag.className = 'tagname'; tag.textContent = '…'; tag.hidden = true; $('tags').appendChild(tag); g.tag = tag;
   return g;
 }
-function dropGhost(g) { if (g.m) scene.remove(g.m.g); if (g.veh) scene.remove(g.veh.g); if (g.tag) g.tag.remove(); g.m = g.veh = null; }
+function dropGhost(g) { if (g.m) { scene.remove(g.m.g); g.m.free(); } if (g.rider) g.rider.free(); if (g.veh) scene.remove(g.veh.g); if (g.tag) g.tag.remove(); g.m = g.veh = null; }
 function readPresence(g, pr) {
   g.pres = pr;
   const known = g.seen; g.seen = true;
@@ -75,15 +75,15 @@ function readPresence(g, pr) {
   g.state = { w: 'walk', d: 'down', s: 'swim' }[pr.s] || 'walk'; g.swim = pr.s === 's';
   g.pvp = pr.pvp === true; g.dead = pr.dead === true;
   const hero = pr.hero === 'dani' ? 'dani' : 'ray';
-  if (hero !== g.hero) { if (g.m) scene.remove(g.m.g); g.m = charMesh(GHOST_LOOKS[hero]); scene.add(g.m.g); g.hero = hero; g.wid = null; }
+  if (hero !== g.hero) { if (g.m) { scene.remove(g.m.g); g.m.free(); } g.m = charMesh(GHOST_LOOKS[hero]); scene.add(g.m.g); g.hero = hero; g.wid = null; }
   const wid = typeof pr.w === 'string' && WID[pr.w] != null ? pr.w : 'fists';
   if (wid !== g.wid) { setCharWeapon(g.m, wid); g.wid = wid; }
   const vt = typeof pr.vt === 'string' && VT[pr.vt] ? pr.vt : '';
   const vc = Number.isFinite(pr.vc) ? pr.vc : 0xffffff;
   if (vt !== g.vtype || (vt && vc !== g.vcol)) {
-    if (g.veh) scene.remove(g.veh.g);
+    if (g.veh) scene.remove(g.veh.g); if (g.rider) { g.rider.free(); g.rider = null; }
     g.veh = vt ? carMesh(vt, vc) : null; if (g.veh) { scene.add(g.veh.g); if (g.veh.beamG) g.veh.beamG.visible = true; }
-    if (vt && (VT[vt].bike || VT[vt].ski)) { const r = charMesh(GHOST_LOOKS[hero]); poseRider(r, g.veh); g.veh.g.add(r.g); }
+    if (vt && (VT[vt].bike || VT[vt].ski)) { const r = g.rider = charMesh(GHOST_LOOKS[hero]); poseRider(r, g.veh); g.veh.g.add(r.g); }
     g.vtype = vt; g.vcol = vc;
   }
   g.vpitch = Number.isFinite(pr.vp) ? pr.vp : 0; g.vroll = Number.isFinite(pr.vr) ? pr.vr : 0; g.vspin = Number.isFinite(pr.vs) ? pr.vs : 0;
@@ -154,7 +154,7 @@ function updateGhosts(dt) {
     if (g.veh) {
       g.veh.g.visible = true; if (g.m) g.m.g.visible = false;
       g.veh.g.position.set(g.x, g.y, g.z); g.veh.g.rotation.set(g.vpitch, g.h, g.vroll);
-      for (const wh of g.veh.wheels) wh.w.rotation.x += g.vspin * dt / 0.36;
+      for (const wh of g.veh.wheels) wh.w.rotation.x += g.vspin * dt / (g.veh.wr || 0.36);
       lodVehicle(g.veh, true); setFlames(g.veh, VT[g.vtype].bike ? 0.3 + Math.min(0.5, Math.abs(g.vspin) / 50) : Math.abs(g.vspin) > 18 ? 0.45 : 0, dt);
       if (g.veh.rotor) { g.rot = (g.rot || 0) + dt * 30; g.veh.rotor.rotation.y = g.rot; }
     } else if (g.m) {

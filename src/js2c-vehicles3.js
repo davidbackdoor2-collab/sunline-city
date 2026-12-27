@@ -12,54 +12,6 @@ Object.assign(VT, {
 VT.police.siren = true;
 TRAFFIC_MIX.push('suv', 'suv', 'suv', 'suv', 'muscle', 'muscle', 'boxtruck', 'bus');
 
-// bodies for the new types (called from carMesh's switch)
-function extraBody(t, part, pc, gl, dk, W, L, wr, color) {
-  switch (t.body) {
-    case 'bus': {
-      const wt = C(0xf4f4f4);
-      part(pc, W, 0.92, L, 0, wr + 0.62, 0);
-      part(wt, W, 1.5, L, 0, wr + 1.83, 0);
-      part(gl, W + 0.02, 0.86, L * 0.8, 0, wr + 1.86, -L * 0.06);
-      part(gl, W * 0.9, 1.16, 0.06, 0, wr + 1.72, L / 2 + 0.01);
-      part(dk, W * 0.84, 0.18, L * 0.3, 0, wr + 2.66, -L * 0.15); // roof unit
-      part(C(0xffd23f), W * 0.5, 0.2, 0.06, 0, wr + 2.42, L / 2 + 0.02); // destination sign
-      part(dk, 0.04, 1.6, 1.0, W / 2 + 0.01, wr + 1.2, L * 0.36); // door
-      return true;
-    }
-    case 'box': {
-      part(dk, W * 0.92, 0.3, L, 0, wr + 0.12, 0);
-      part(pc, W * 0.98, 1.5, L * 0.26, 0, wr + 0.95, L * 0.37);
-      part(gl, W * 0.88, 0.6, 0.06, 0, wr + 1.32, L / 2);
-      part(C(0xeeeeea), W, 2.5, L * 0.7, 0, wr + 1.5, -L * 0.14);
-      part(pc, W + 0.02, 0.36, L * 0.66, 0, wr + 1.05, -L * 0.14);
-      return true;
-    }
-    case 'army': {
-      const cv = C(0x666a3c);
-      part(dk, W * 0.9, 0.36, L, 0, wr + 0.18, 0);
-      part(pc, W, 1.4, L * 0.27, 0, wr + 1.02, L * 0.35);
-      part(gl, W * 0.86, 0.5, 0.06, 0, wr + 1.38, L * 0.485);
-      part(pc, W, 0.55, L * 0.68, 0, wr + 0.65, -L * 0.15);
-      part(cv, W * 1.0, 1.35, L * 0.64, 0, wr + 1.6, -L * 0.15);
-      part(C(0xfafafa), 0.5, 0.5, 0.02, W / 2 + 0.01, wr + 0.9, L * 0.35); // white star on the doors
-      part(C(0xfafafa), 0.5, 0.5, 0.02, -W / 2 - 0.01, wr + 0.9, L * 0.35);
-      return true;
-    }
-    case 'armored': {
-      part(pc, W, 2.2, L * 0.72, 0, wr + 1.2, -L * 0.13);
-      part(pc, W * 0.96, 1.4, L * 0.27, 0, wr + 0.85, L * 0.36);
-      part(gl, W * 0.84, 0.42, 0.06, 0, wr + 1.25, L * 0.495);
-      part(C(0xd4af37), W + 0.02, 0.24, L * 0.62, 0, wr + 1.55, -L * 0.13);
-      part(dk, W + 0.03, 0.2, L, 0, wr + 0.1, 0);
-      return true;
-    }
-  }
-  return false;
-}
-function extraRoofY(t, wr) {
-  return { bus: wr + 2.6, box: wr + 2.76, army: wr + 2.28, armored: wr + 2.32 }[t.body];
-}
-
 // the Bulwark: tracks, a hull, and a turret that turns on its own
 const TRACK_MAT = new THREE.MeshStandardMaterial({ color: 0x24251f, roughness: 0.95, metalness: 0.1 });
 function tankMesh(type, color) {
