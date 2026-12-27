@@ -31,37 +31,16 @@ const curWeapon = () => WEAPONS[player.weapon] || WEAPONS[0];
 const hasAmmo = w => w.melee || (player.ammo[w.id] || 0) > 0;
 const canUse = i => { const w = WEAPONS[i]; return !!w && player.owned.has(w.id) && hasAmmo(w); };
 const keyHint = i => TOUCH_UI ? 'tap SWAP' : `press <kbd>${i + 1}</kbd> or <kbd>Q</kbd>`;
-function weaponGeo(id) {
-  return cgeo('wp' + id, G => {
-    const k = (c, x0, y0, z0, x1, y1, z1) => { const i = G.uv.length; G.box(x0, y0, z0, x1, y1, z1, C(c), { bottom: true, soft: Math.min(x1 - x0, y1 - y0, z1 - z0) >= 0.05 ? 0.018 : 0 }); for (let q = i; q < G.uv.length; q += 2) G.uv[q] = 0.25; };
-    switch (id) {
-      case 'bat': k(0xc79a5b, -0.045, -1.5, -0.045, 0.045, -0.55, 0.045); k(0x222222, -0.05, -0.68, -0.05, 0.05, -0.56, 0.05); break;
-      case 'pistol': k(0x1c1c1c, -0.035, -0.92, -0.02, 0.035, -0.56, 0.08); k(0x333333, -0.03, -0.7, -0.16, 0.03, -0.6, -0.02); break;
-      case 'smg': k(0x2a2d33, -0.04, -1.02, -0.03, 0.04, -0.5, 0.09); k(0x1c1c1c, -0.03, -0.84, -0.26, 0.03, -0.74, -0.03); break;
-      case 'shotgun': k(0x2a2a2a, -0.04, -1.38, -0.01, 0.04, -0.52, 0.07); k(0x7a4a26, -0.05, -0.66, -0.06, 0.05, -0.3, 0.1); k(0x7a4a26, -0.05, -1.0, -0.06, 0.05, -0.84, 0.03); break;
-      case 'rifle': k(0x4b5320, -0.04, -1.45, -0.03, 0.04, -0.42, 0.08); k(0x1c1c1c, -0.03, -0.94, -0.24, 0.03, -0.84, -0.03); k(0x1c1c1c, -0.02, -1.0, 0.08, 0.02, -0.8, 0.14); break;
-      case 'grenade': k(0x3f5f2a, -0.075, -0.76, -0.075, 0.075, -0.58, 0.075); k(0xb0b0b0, -0.03, -0.6, -0.03, 0.03, -0.54, 0.03); break;
-      case 'phone': k(0x15151a, -0.034, -0.75, -0.014, 0.034, -0.6, 0.014); k(0x3a6ea5, -0.028, -0.74, 0.014, 0.028, -0.61, 0.017); break;
-      case 'umb0': case 'umb1': case 'umb2': case 'umb3': { const uc = [0x1b1b1b, 0xd63031, 0x2f7bff, 0xffd23f][+id[3]]; k(0x2a2a2a, -0.014, -1.5, -0.014, 0.014, -0.55, 0.014); k(uc, -0.56, -1.5, -0.56, 0.56, -1.43, 0.56); k(uc, -0.4, -1.58, -0.4, 0.4, -1.5, 0.4); k(uc, -0.18, -1.63, -0.18, 0.18, -1.58, 0.18); break; }
-      case 'brief': k(0x3b2314, -0.045, -0.98, -0.21, 0.045, -0.68, 0.21); k(0x1b1b1b, -0.02, -0.68, -0.06, 0.02, -0.6, 0.06); break;
-      case 'sbag': k(0xf2e6cc, -0.06, -0.98, -0.16, 0.06, -0.66, 0.16); k(0xc79a5b, -0.015, -0.66, -0.08, 0.015, -0.58, 0.08); break;
-      default: extraWeaponGeo(id, k);
-    }
-  });
-}
-// where each thing is gripped (point in its own shape), its size, and how far along it the other hand holds
-const HOLD = { bat: [-0.62, 0, 0.95], pistol: [-0.65, -0.08, 0.68, -0.66], smg: [-0.79, -0.13, 0.85, -0.98], shotgun: [-0.62, -0.02, 0.9, -0.92], rifle: [-0.89, -0.11, 0.85, -1.18], grenade: [-0.67, 0, 0.55], phone: [-0.68, 0, 1], brief: [-0.63, 0, 1], sbag: [-0.61, 0, 1],
-  knife: [-0.61, 0, 0.85], revolver: [-0.61, -0.09, 0.72, -0.62], dmr: [-0.92, -0.1, 0.8, -1.25], sniper: [-0.9, -0.08, 0.8, -1.2], lmg: [-0.88, -0.14, 0.85, -1.2], minigun: [-0.53, -0.2, 0.9, -0.95], rpg: [-0.86, -0.08, 0.95, -1.2] };
 function setCharWeapon(m, id) {
   if (!m) return;
-  if (!m.wmesh) { m.wmesh = new THREE.Mesh(BOX, CHARMAT); m.wmesh.castShadow = true; m.elbowR.add(m.wmesh); }
+  if (!m.wmesh) { const L = m.wmesh = new THREE.LOD(); for (const d of [0, 9]) { const o = new THREE.Mesh(BOX, GEARMAT); o.castShadow = true; o.receiveShadow = !d; L.addLevel(o, d); } m.elbowL.add(L); }
   const on = !!id && id !== 'fists';
   m.wmesh.visible = on;
   if (m.wid === (on ? id : null)) return;
   m.wid = on ? id : null; m.fore = null; if (!on) return;
-  const [y, z, k, fore] = HOLD[id] || [-0.62, 0, 1], [px, py, pz] = m.palm;
-  m.wmesh.geometry = weaponGeo(id); m.wmesh.scale.setScalar(k); m.wmesh.position.set(px, py - y * k, pz - z * k);
-  if (fore) m.fore = [px + 0.02, py + (fore - y) * k, pz + (TWO_HANDED[id] ? -z * k - 0.045 : -0.02)];
+  const [px, py, pz] = m.palm, f = GEAR[id].fore;
+  m.wmesh.children.forEach((o, i) => { o.geometry = gearGeo(id, !i); }); m.wmesh.position.set(px, py, pz);
+  if (f) m.fore = [0, -f[0], f[1] - 0.02];
 }
 function selectWeapon(i, quiet) {
   if (!canUse(i)) {
@@ -115,8 +94,7 @@ function melee(w) {
 function fireGun(w) {
   player.ammo[w.id]--; player.cd = w.cd; player.aimT = 0.45;
   camera.getWorldDirection(_dir);
-  const o = camera.position, fx = Math.sin(player.h), fz = Math.cos(player.h), rx = -fz, rz = fx;
-  const gx = player.x + fx * 0.85 + rx * 0.15, gy = player.y + 1.46, gz = player.z + fz * 0.85 + rz * 0.15;
+  const o = camera.position, [gx, gy, gz] = muzzleOf(player, w.id, clamp(cam.pitch * 0.9, -0.6, 0.9));
   const n = w.pellets || 1, assist = (TOUCH_UI || PAD.on) ? 0.12 : 0.04, sp = (w.scope && !player.aimHeld) ? w.hip : w.spread * (player.aimHeld ? 0.6 : 1) * (w.heavy && Math.hypot(player.vx, player.vz) > 1 ? 1.6 : 1);
   let hitAny = false;
   for (let k = 0; k < n; k++) {
@@ -144,12 +122,11 @@ function fireGun(w) {
 }
 // grenades & explosions
 const grenades = [], _qg = [];
-const GREN_MAT = new THREE.MeshLambertMaterial({ color: 0x3f5f2a });
 function throwGrenade(w) {
   player.ammo.grenade--; player.cd = w.cd; player.punchT = 0.3; player.h = cam.yaw;
   camera.getWorldDirection(_dir);
-  const fx = Math.sin(player.h), fz = Math.cos(player.h), m = new THREE.Mesh(BOX, GREN_MAT);
-  m.scale.set(0.16, 0.2, 0.16); m.castShadow = true; scene.add(m);
+  const fx = Math.sin(player.h), fz = Math.cos(player.h), m = new THREE.Mesh(gearGeo('grenade'), GEARMAT);
+  m.scale.setScalar(1.5); m.castShadow = true; scene.add(m);
   grenades.push({ x: player.x + fx * 0.6, y: player.y + 1.7, z: player.z + fz * 0.6, vx: _dir.x * 19 + player.vx * 0.5, vy: Math.max(_dir.y, -0.15) * 19 + 6.5, vz: _dir.z * 19 + player.vz * 0.5, t: 2.2, m });
   sfx.whoosh(); hud.weapon();
   if (!hasAmmo(w)) cycleWeapon(-1);
@@ -212,9 +189,7 @@ const WEAPON_SPOTS = [['bat', 1.5 * P - 7, 1.5 * P - 7], ['smg', 40, 695], ['sho
 const CRATE_AMMO = { bat: 0, pistol: 24, smg: 90, shotgun: 16, rifle: 60, grenade: 4 };
 function placeWeaponCrates() {
   for (const [id, x, z] of WEAPON_SPOTS) {
-    const g = new THREE.Group(), m = new THREE.Mesh(weaponGeo(id), CHARMAT);
-    m.position.y = id === 'grenade' ? 0.66 : 0.95; g.add(m);
-    const holder = new THREE.Group(); holder.add(g); g.rotation.z = id === 'grenade' ? 0 : Math.PI / 2; g.scale.setScalar(1.7);
+    const holder = new THREE.Group(); holder.add(gearShow(id, 1.3));
     const ring = new THREE.Mesh(RING, PKMAT.ring); ring.rotation.x = Math.PI / 2; ring.position.y = -0.7; ring.scale.setScalar(1.2); holder.add(ring);
     const y = heightAt(x, z) + 1;
     holder.position.set(x, y, z); scene.add(holder);

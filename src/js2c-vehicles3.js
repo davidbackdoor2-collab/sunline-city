@@ -12,45 +12,6 @@ Object.assign(VT, {
 VT.police.siren = true;
 TRAFFIC_MIX.push('suv', 'suv', 'suv', 'suv', 'muscle', 'muscle', 'boxtruck', 'bus');
 
-// the Bulwark: tracks, a hull, and a turret that turns on its own
-const TRACK_MAT = new THREE.MeshStandardMaterial({ color: 0x24251f, roughness: 0.95, metalness: 0.1 });
-function tankMesh(type, color) {
-  const t = VT[type], W = t.W, L = t.L;
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const pc = C(color), dk = C(0x2a2c24), lt = C(0x6f7a52);
-  const hull = cgeo('tank_hull' + color, G => {
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    for (const s of [-1, 1]) {
-      part(dk, 0.86, 0.95, L, s * (W / 2 - 0.43), 0.5, 0);
-      for (let k = 0; k < 6; k++) part(C(0x3a3c33), 0.9, 0.5, 0.5, s * (W / 2 - 0.43), 0.32, -L / 2 + 0.75 + k * (L - 1.5) / 5);
-      part(pc, 1.0, 0.1, L * 0.98, s * (W / 2 - 0.45), 1.02, 0); // track guard
-    }
-    part(pc, W - 1.7, 0.95, L * 0.92, 0, 0.82, 0);
-    part(pc, W - 1.0, 0.45, L * 0.7, 0, 1.3, -L * 0.06);
-    part(lt, W - 1.2, 0.35, 0.8, 0, 1.15, L * 0.38); // glacis
-    part(dk, 0.6, 0.3, 1.2, -0.7, 1.6, -L * 0.36); part(dk, 0.6, 0.3, 1.2, 0.7, 1.6, -L * 0.36); // engine deck
-    part(C(0xfafafa), 0.55, 0.55, 0.02, W / 2 - 0.86 + 0.012, 0.95, -L * 0.15);
-    part(C(0xfafafa), 0.55, 0.55, 0.02, -W / 2 + 0.86 - 0.012, 0.95, -L * 0.15);
-  });
-  const bm = new THREE.Mesh(hull, CARMAT); bm.castShadow = true; bm.receiveShadow = true; g.add(bm);
-  const turret = new THREE.Group(); turret.position.set(0, 1.52, -0.3); g.add(turret);
-  const tg = cgeo('tank_tur' + color, G => {
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    part(pc, 2.3, 0.8, 3.0, 0, 0.4, 0); part(lt, 1.9, 0.3, 0.6, 0, 0.55, 1.62);
-    part(dk, 0.66, 0.18, 0.66, 0.55, 0.88, -0.45); part(dk, 0.5, 0.14, 0.5, -0.55, 0.86, -0.3);
-    part(dk, 0.06, 0.8, 0.06, -0.8, 1.2, -1.2); // antenna
-    part(C(0x3a3c33), 2.4, 0.55, 0.6, 0, 0.4, -1.75); // bustle
-  });
-  const tm = new THREE.Mesh(tg, CARMAT); tm.castShadow = true; turret.add(tm);
-  const barrel = new THREE.Group(); barrel.position.set(0, 0.45, 1.5); turret.add(barrel);
-  const bg = cgeo('tank_bar', G => { G.box(-0.12, -0.12, 0, 0.12, 0.12, 4.4, C(0x3d4430), { bottom: true }); G.box(-0.2, -0.2, 3.9, 0.2, 0.2, 4.5, C(0x2a2c24), { bottom: true }); G.box(-0.25, -0.25, -0.1, 0.25, 0.25, 0.5, C(0x3d4430), { bottom: true }); });
-  const bmesh = new THREE.Mesh(bg, CARMAT); bmesh.castShadow = true; barrel.add(bmesh);
-  const lights = cgeo('lt' + type, G => { for (const s of [-1, 1]) { G.box(s * 1.0 - 0.14, 1.1, L / 2 - 0.05, s * 1.0 + 0.14, 1.28, L / 2 + 0.04, C(0xfff3c4)); G.box(s * 1.1 - 0.12, 1.0, -L / 2 - 0.04, s * 1.1 + 0.12, 1.14, -L / 2 + 0.04, C(0xd4202a)); } });
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  const beamG = new THREE.Group(); lm.add(beamG);
-  return { g, bm, lm, sirens: null, wheels: [], roofY: 2.6, beamG, turret, barrel, extra: [tm, bmesh] };
-}
-
 // ---------- crash physics: spin from off-centre hits, dents, debris ----------
 function crashSpin(v, px, pz, Jx, Jz) {
   if (v.t.bike || v.t.heli || v.t.ski) return;
@@ -102,11 +63,16 @@ function crashJolt(v, imp) {
 
 // ---------- projectiles: rockets, tank shells ----------
 const shells = [];
-const SHELL_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.9);
-const SHELL_MAT = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+const SHELL_GLOW = new THREE.SphereGeometry(1, 10, 8), SHELL_MAT = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+// a finned rocket or a pointed shell, nose along z, with a glow at the tail
+const shellGeo = rocket => cgeo('shell' + rocket, G => placed(G, along([0, 0, 0], [0, 0, 1]), () => {
+  if (!rocket) { G.lathe([[0.0005, -0.24], [0.055, -0.24], [0.06, -0.2], [0.06, 0.02], [0.045, 0.16], [0.02, 0.28], [0.0005, 0.32]], 16, GS); G.lathe([[0.0615, -0.17], [0.0615, -0.12]], 16, GBR); return; }
+  G.lathe([[0.0005, -0.4], [0.022, -0.4], [0.022, 0.0], [0.03, 0.03], [0.056, 0.13], [0.057, 0.17], [0.045, 0.25], [0.018, 0.36], [0.0005, 0.39]], 18, tint(3, 0x34341e));
+  for (let k = 0; k < 4; k++) placed(G, new THREE.Matrix4().makeRotationY(k / 4 * TAU), () => G.box(0.02, -0.4, -0.0025, 0.1, -0.29, 0.0025, GS, { bottom: true }));
+}));
 function fireProjectile(x, y, z, dx, dy, dz, speed, by, o) {
   o = o || {};
-  const m = new THREE.Mesh(SHELL_GEO, SHELL_MAT); m.position.set(x, y, z); m.lookAt(x + dx, y + dy, z + dz); scene.add(m);
+  const m = new THREE.Mesh(shellGeo(!!o.smoke), GEARMAT), glow = new THREE.Mesh(SHELL_GLOW, SHELL_MAT); glow.position.z = o.smoke ? -0.44 : -0.27; glow.scale.set(0.05, 0.05, o.smoke ? 0.22 : 0.09); m.add(glow); m.scale.setScalar(1.5); m.position.set(x, y, z); m.lookAt(x + dx, y + dy, z + dz); scene.add(m);
   shells.push({ x, y, z, vx: dx * speed, vy: dy * speed, vz: dz * speed, by, t: o.life || 3, R: o.R || 7.5, power: o.power || 1, m, smoke: !!o.smoke, skip: o.skip || null, g: o.g == null ? 3 : o.g });
 }
 function updateShells(dt) {

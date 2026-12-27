@@ -89,12 +89,13 @@ function carMesh(type, color) {
 // the detailed model up close, the light one further away
 function lodVehicle(m, driven) {
   if (!m.lod) return;
-  const near = GFX.level !== 'low' && d2(m.g.position.x, m.g.position.z, camera.position.x, camera.position.z) < 34 * 34;
+  const near = GFX.level !== 'low' && d2((m.at || m.g).position.x, (m.at || m.g).position.z, camera.position.x, camera.position.z) < 34 * 34;
   if (m.driver) m.driver.visible = near && driven;
   if (m.near === near) return; m.near = near; const k = near ? 0 : 1;
   if (!m.bm.userData.own) m.bm.geometry = m.lod[k];
   if (m.glass) m.glass.visible = near || !!m.bm.userData.own;
   for (const wh of m.wheels) wh.w.geometry = (wh.rims || m.rims)[k];
+  if (m.parts) for (const p of m.parts) p[0].geometry = p[1 + k];
 }
 
 const vehicles = [];
@@ -128,6 +129,8 @@ function syncVehicle(v, dt) {
     if (k < front) wh.piv.rotation.y = -v.steerA * 0.5;
     if (v.flying) wh.w.rotation.set(0, 0, 0); else wh.w.rotation.set(v.spin, 0, Math.PI / 2); // wheels fold flat into hover pads
   }
+  if (v.m.tracks) v.m.tracks(v.spin * v.m.wr, v.h);
+  if (v.m.discs) for (const d of v.m.discs) d.visible = v.rotor > 0.55;
   if (v.m.rotor) { v.m.rotor.rotation.y = v.rotorAng || 0; v.m.trotor.rotation.x = (v.rotorAng || 0) * 1.4; }
 }
 function vehicleDamage(v, amt, cause) {
@@ -517,7 +520,15 @@ function charPhysics(c, dt, mvx, mvz, isPlayer) {
 // ---------- character animation ----------
 // Each frame picks a target angle for every joint, then eases toward it so poses blend instead of popping.
 const TWO_HANDED = { smg: 1, shotgun: 1, rifle: 1, dmr: 1, sniper: 1, lmg: 1, minigun: 1, rpg: 1 };
-const _aim = new THREE.Vector3(), _aq = new THREE.Quaternion(), WALK_TWIST = 0.55;
+const _aim = new THREE.Vector3(), _aq = new THREE.Quaternion(), _gq = new THREE.Quaternion(), _gr = new THREE.Quaternion(), _ge = new THREE.Euler(0, 0, 0, 'YXZ'), WALK_TWIST = 0.55;
+// where the right hand grips a gun, [out to the right, up, ahead]: while aiming, and while carrying it with both hands (then also how far it points left and down)
+const HELD = { pistol: [[0.04, 1.4, 0.5]], minigun: [[0.21, 1.02, 0.13], [0.21, 1.0, 0.13, 0.1, 0.12]], rpg: [[0.17, 1.47, 0.24], [0.17, 1.47, 0.22, 0, -0.12]], smg: [[0.12, 1.41, 0.32], [0.25, 1.13, 0.25, 1.1, 0.45]], gun: [[0.12, 1.42, 0.3], [0.25, 1.1, 0.22, 1.1, 0.5]] };
+HELD.revolver = HELD.pistol;
+// the muzzle in the world, for flashes and tracers
+function muzzleOf(c, id, pitch = 0) {
+  const [s, u, f] = (HELD[id] || HELD.gun)[0], fx = Math.sin(c.h), fz = Math.cos(c.h), d = f + (GEAR[id] ? GEAR[id].muz : 0.15);
+  return [c.x + fx * d * Math.cos(pitch) - fz * s, c.y + u + 0.08 - d * Math.sin(pitch), c.z + fz * d * Math.cos(pitch) + fx * s];
+}
 function animChar(c, dt) {
   const m = c.m, sp = Math.hypot(c.vx, c.vz), t = GAME.time;
   m.g.position.set(c.x, c.y, c.z);
@@ -593,10 +604,11 @@ function animChar(c, dt) {
   // upper-body overlays
   if (c.state !== 'down' && !c.swim && !(pk && pk.type !== 'vault')) {
     const wid = m.wid || 'fists';
+    // written for the arm called R, which hangs on the left of the body: flipped here and back below, so people use their right hand
+    const flip = () => { [ax, bx, az, bz, el, er, gl, gr] = [bx, ax, -bz, -az, er, el, gr, gl]; bodyY = -bodyY; headY = -headY; }; flip();
     if (c.aimT > 0) {
-      const pitch = c.isPlayer ? clamp(cam.pitch * 0.9, -0.6, 0.9) : 0; headX = pitch * 0.6 + 0.05; headY = 0;
-      bx = -Math.PI / 2 + pitch; er = -0.06; bz = 0.05; bodyY = 0;
-      if (TWO_HANDED[wid]) { bx = -1.24 + pitch; er = -0.33; }
+      const pitch = c.isPlayer ? clamp(cam.pitch * 0.9, -0.6, 0.9) : 0; headX = pitch * 0.6 + 0.05;
+      bx = -Math.PI / 2 + pitch; er = -0.06; bz = 0.05; bodyY = wid === 'rpg' ? 0.3 : TWO_HANDED[wid] ? 0.5 : 0.12; headY = -bodyY * (1 - WALK_TWIST); if (TWO_HANDED[wid]) headX += 0.1;
       ax = -1.3 + pitch; az = 0.3; el = -0.5;
       rate = 22;
     } else if (c.punchT > 0) {
@@ -611,7 +623,7 @@ function animChar(c, dt) {
     else if (c.pose && !(c.aimT > 0) && !(c.punchT > 0)) {
       const P2 = c.pose;
       if (P2 === 'phone') { bx = -0.62; bz = -0.1; er = -1.5; headX = 0.38; headY = -0.12; }
-      else if (P2 === 'umbrella') { bx = -0.7; bz = 0.14; er = -2.3; }
+      else if (P2 === 'umbrella') { bx = -0.3; bz = 0.1; er = -1.28; }
       else if (P2 === 'talk') { const q = Math.sin(t * 3.1 + c.phase * 2); ax = -0.55 + q * 0.25; az = -0.25; el = -1.1 + q * 0.3; if (q > 0.5) { bx = -0.5; er = -1.0; } bodyY = Math.sin(t * 0.7 + c.phase) * 0.12; }
       else if (P2 === 'hands') { ax = bx = -2.85; az = -0.35; bz = 0.35; el = er = -0.45; bodyX = -0.05; }
       else if (P2 === 'cower') { hipY = 0.5; lx = rx = -1.5; lk = rk = 2.2; bodyX = 0.55; headX = 0.4; ax = bx = -2.4; az = -0.3; bz = 0.3; el = er = -2.1; }
@@ -620,6 +632,7 @@ function animChar(c, dt) {
       else if (P2 === 'point') { gr = 0; bx = -1.5; er = -0.1; bz = 0.05; }
       rate = 14;
     }
+    flip();
   }
   // apply: ease toward targets
   const e = direct ? 1 : Math.min(1, rate * dt);
@@ -635,17 +648,23 @@ function animChar(c, dt) {
   // the head stays level while the body leans, feet stay flat under the shins
   J(m.head.rotation, 'x', headX - (c.swim ? 0 : bodyX * 0.75)); J(m.head.rotation, 'y', headY - bodyY * WALK_TWIST);
   J(m.footL.rotation, 'x', c.swim ? 0.9 : clamp(-(lx + lk) * 0.75, -0.5, 0.45)); J(m.footR.rotation, 'x', c.swim ? 0.9 : clamp(-(rx + rk) * 0.75, -0.5, 0.45));
-  if (m.wmesh && m.wmesh.visible) gr = 1.35; m.grip(gl, gr);
+  const armed = m.wmesh && m.wmesh.visible; if (armed) gl = 1.35; m.grip(gl, gr);
   for (const o of [m.legL, m.legR, m.kneeL, m.kneeR, m.armL, m.armR, m.elbowL, m.elbowR]) J(o.rotation, 'y', 0);
   for (const o of [m.kneeL, m.kneeR, m.elbowL, m.elbowR]) J(o.rotation, 'z', 0);
   m.g.rotation.set(rootX, c.h, rootZ);
-  // the free hand holds the fore-end of whatever is aimed
-  c.aimK = clamp((c.aimK || 0) + (c.aimT > 0 && !c.rd && m.wmesh && m.fore ? dt * 7 : -dt * 9), 0, 1);
-  if (c.aimK > 0 && c.aimT > 0) {
-    _aim.set(...m.fore); for (let o = m.elbowR; o; o = o === m.g ? null : o.parent) { o.updateMatrix(); _aim.applyMatrix4(o.matrix); }
-    _aq.copy(m.armL.quaternion); const e0 = m.elbowL.rotation.x; reach(m.armL, m.elbowL, 0.28, 0.33, _aim.toArray(), -1, 0.7);
-    _aq.slerp(m.armL.quaternion, c.aimK); m.armL.quaternion.copy(_aq); m.elbowL.rotation.x = lerp(e0, m.elbowL.rotation.x, c.aimK); m.grip(1.1, gr);
-  }
+  // guns are held with both hands: put the right hand at the grip, point the gun, then bring the left hand to the fore-end
+  const gun = armed && m.fore && !(c.punchT > 0) && !c.swim && !pk && c.state !== 'down' && !(c.getUp > 0), aim = gun && c.aimT > 0, H = gun && (HELD[m.wid] || HELD.gun), both = aim || (gun && H[1] && !c.pose && !c.wave && c.y <= floorAt(c.x, c.z, c.y) + 0.12);
+  c.aimK = clamp((c.aimK || 0) + (both ? dt * 7 : -dt * 9), 0, 1); c.aimP = clamp((c.aimP || 0) + (aim ? dt * 9 : -dt * 5), 0, 1);
+  if (c.aimK > 0 && gun) {
+    const [A, B = A] = H, q = smooth(0, 1, H[1] ? c.aimP : 1), pit = c.isPlayer ? clamp(cam.pitch * 0.9, -0.6, 0.9) : 0, cp = Math.cos(pit), sp1 = Math.sin(pit), dy = A[1] - 1.42;
+    const x = lerp(B[0], A[0], q), y = lerp(B[1], 1.42 + dy * cp - A[2] * sp1, q) + m.hips.position.y - 0.92, z = lerp(B[2], A[2] * cp + dy * sp1, q) + Math.sin(m.body.rotation.x) * 0.45, K = c.aimK;
+    const pull = (arm, elb, b, to, out) => { _aq.copy(arm.quaternion); const e0 = elb.rotation.x; reach(arm, elb, 0.28, b, to, -1, out); _aq.slerp(arm.quaternion, K); arm.quaternion.copy(_aq); elb.rotation.x = lerp(e0, elb.rotation.x, K); };
+    m.g.updateMatrix(); pull(m.armL, m.elbowL, 0.352, _aim.set(-x, y, z).applyMatrix4(m.g.matrix).toArray(), -0.5);
+    _gq.identity(); for (let o = m.elbowL; o !== m.g; o = o.parent) _gq.premultiply(o.quaternion);
+    _gr.setFromEuler(_ge.set(-Math.PI / 2 + lerp(B[4] || 0, pit, q), lerp(B[3] || 0, 0, q), 0)); m.wmesh.quaternion.identity().slerp(_gr.premultiply(_gq.conjugate()), K);
+    _aim.set(...m.fore); for (let o = m.wmesh; o; o = o === m.g ? null : o.parent) { o.updateMatrix(); _aim.applyMatrix4(o.matrix); }
+    pull(m.armR, m.elbowR, 0.33, _aim.toArray(), -0.7); m.grip(gl, 1.1);
+  } else if (armed) m.wmesh.quaternion.identity();
   if (c.rdQ) { if (c.getUp > 0) { _rQ2.copy(m.g.quaternion); m.g.quaternion.copy(c.rdQ).slerp(_rQ2, smooth(0.65, 0.25, c.getUp)); } else c.rdQ = null; }
   m.g.position.y = c.y + yOff;
 }

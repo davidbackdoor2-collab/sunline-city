@@ -170,7 +170,7 @@ function civCombat(p, dt) {
   return [-nz * s * 2, nx * s * 2];
 }
 function npcFire(p, foe, tx, ty, tz, d, g) {
-  const gx = p.x + Math.sin(p.h) * 0.5, gz = p.z + Math.cos(p.h) * 0.5, gy = p.y + 1.35;
+  const [gx, gy, gz] = muzzleOf(p, p.gun);
   const moving = !foe && Math.hypot(player.vx || 0, player.vz || 0) > 5;
   const hit = Math.random() < clamp(0.42 - d / 90, 0.08, 0.42) * (moving ? 0.6 : 1) * (!foe && player.swim ? 0.5 : 1);
   const ex = tx + (hit ? 0 : rand(-2, 2)), ez = tz + (hit ? 0 : rand(-2, 2)), ey = ty + (hit ? 1.1 : rand(0.3, 2.4));

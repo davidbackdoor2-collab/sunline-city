@@ -26,17 +26,6 @@ function selectSlot(k) {
   const at = list.indexOf(player.weapon);
   selectWeapon(list[(at + 1) % list.length], true);
 }
-function extraWeaponGeo(id, k) {
-  switch (id) {
-    case 'knife': k(0xd0d4d8, -0.012, -0.96, -0.02, 0.012, -0.66, 0.035); k(0x222222, -0.022, -0.68, -0.035, 0.022, -0.54, 0.045); break;
-    case 'revolver': k(0x8a8d92, -0.03, -1.0, 0.0, 0.03, -0.62, 0.06); k(0x6a6d72, -0.046, -0.73, -0.03, 0.046, -0.6, 0.085); k(0x5a3a22, -0.03, -0.66, -0.18, 0.03, -0.56, -0.02); break;
-    case 'dmr': k(0x2a2d33, -0.04, -1.62, -0.03, 0.04, -0.42, 0.08); k(0x1c1c1c, -0.03, -0.98, -0.22, 0.03, -0.86, -0.03); k(0x111111, -0.032, -0.98, 0.08, 0.032, -0.7, 0.15); k(0x5a4a32, -0.045, -0.5, -0.07, 0.045, -0.28, 0.08); break;
-    case 'sniper': k(0x3b3f2e, -0.034, -1.9, -0.02, 0.034, -0.4, 0.07); k(0x5a4a32, -0.046, -0.62, -0.09, 0.046, -0.26, 0.08); k(0x111111, -0.045, -1.12, 0.08, 0.045, -0.74, 0.18); k(0x1c1c1c, -0.025, -0.95, -0.2, 0.025, -0.86, -0.02); break;
-    case 'lmg': k(0x2a2d33, -0.05, -1.58, -0.04, 0.05, -0.42, 0.1); k(0x4b5320, -0.075, -0.98, -0.28, 0.075, -0.78, -0.04); k(0x1c1c1c, -0.02, -1.05, 0.1, 0.02, -0.92, 0.2); break;
-    case 'minigun': k(0x333333, -0.08, -1.52, -0.06, 0.08, -0.6, 0.1); k(0x555a60, -0.11, -0.78, -0.1, 0.11, -0.45, 0.14); k(0x4b5320, -0.1, -0.62, -0.34, 0.1, -0.45, -0.1); break;
-    case 'rpg': k(0x4b5320, -0.07, -1.42, -0.02, 0.07, -0.18, 0.12); k(0x6b7442, -0.1, -1.62, -0.05, 0.1, -1.4, 0.15); k(0x1c1c1c, -0.025, -0.92, -0.17, 0.025, -0.8, -0.02); break;
-  }
-}
 // rockets: aim where the crosshair points, then fly a smoking shell
 function fireRocket(w) {
   player.ammo[w.id]--; player.cd = w.cd; player.aimT = 0.6;
@@ -129,7 +118,7 @@ function placeShopMarkers() {
   for (const s of GUNSHOPS) {
     const g = new THREE.Group();
     const ring = new THREE.Mesh(RING, PKMAT.ring); ring.rotation.x = Math.PI / 2; ring.scale.setScalar(1.3); g.add(ring);
-    const icon = new THREE.Mesh(weaponGeo('pistol'), CHARMAT); icon.rotation.set(Math.PI / 2, 0, Math.PI / 2); icon.scale.setScalar(2.2); icon.position.y = 2.6;
+    const icon = gearShow('revolver', 1.5); icon.position.y = 2.6;
     const hold = new THREE.Group(); hold.add(icon); g.add(hold); g.userData.spin = hold;
     g.position.set(s.x, heightAt(s.x, s.z) + 0.08, s.z); scene.add(g); SHOP.marks.push(g);
   }

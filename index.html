@@ -3640,12 +3640,13 @@ function carMesh(type, color) {
 // the detailed model up close, the light one further away
 function lodVehicle(m, driven) {
   if (!m.lod) return;
-  const near = GFX.level !== 'low' && d2(m.g.position.x, m.g.position.z, camera.position.x, camera.position.z) < 34 * 34;
+  const near = GFX.level !== 'low' && d2((m.at || m.g).position.x, (m.at || m.g).position.z, camera.position.x, camera.position.z) < 34 * 34;
   if (m.driver) m.driver.visible = near && driven;
   if (m.near === near) return; m.near = near; const k = near ? 0 : 1;
   if (!m.bm.userData.own) m.bm.geometry = m.lod[k];
   if (m.glass) m.glass.visible = near || !!m.bm.userData.own;
   for (const wh of m.wheels) wh.w.geometry = (wh.rims || m.rims)[k];
+  if (m.parts) for (const p of m.parts) p[0].geometry = p[1 + k];
 }
 
 const vehicles = [];
@@ -3679,6 +3680,8 @@ function syncVehicle(v, dt) {
     if (k < front) wh.piv.rotation.y = -v.steerA * 0.5;
     if (v.flying) wh.w.rotation.set(0, 0, 0); else wh.w.rotation.set(v.spin, 0, Math.PI / 2); // wheels fold flat into hover pads
   }
+  if (v.m.tracks) v.m.tracks(v.spin * v.m.wr, v.h);
+  if (v.m.discs) for (const d of v.m.discs) d.visible = v.rotor > 0.55;
   if (v.m.rotor) { v.m.rotor.rotation.y = v.rotorAng || 0; v.m.trotor.rotation.x = (v.rotorAng || 0) * 1.4; }
 }
 function vehicleDamage(v, amt, cause) {
@@ -4068,7 +4071,15 @@ function charPhysics(c, dt, mvx, mvz, isPlayer) {
 // ---------- character animation ----------
 // Each frame picks a target angle for every joint, then eases toward it so poses blend instead of popping.
 const TWO_HANDED = { smg: 1, shotgun: 1, rifle: 1, dmr: 1, sniper: 1, lmg: 1, minigun: 1, rpg: 1 };
-const _aim = new THREE.Vector3(), _aq = new THREE.Quaternion(), WALK_TWIST = 0.55;
+const _aim = new THREE.Vector3(), _aq = new THREE.Quaternion(), _gq = new THREE.Quaternion(), _gr = new THREE.Quaternion(), _ge = new THREE.Euler(0, 0, 0, 'YXZ'), WALK_TWIST = 0.55;
+// where the right hand grips a gun, [out to the right, up, ahead]: while aiming, and while carrying it with both hands (then also how far it points left and down)
+const HELD = { pistol: [[0.04, 1.4, 0.5]], minigun: [[0.21, 1.02, 0.13], [0.21, 1.0, 0.13, 0.1, 0.12]], rpg: [[0.17, 1.47, 0.24], [0.17, 1.47, 0.22, 0, -0.12]], smg: [[0.12, 1.41, 0.32], [0.25, 1.13, 0.25, 1.1, 0.45]], gun: [[0.12, 1.42, 0.3], [0.25, 1.1, 0.22, 1.1, 0.5]] };
+HELD.revolver = HELD.pistol;
+// the muzzle in the world, for flashes and tracers
+function muzzleOf(c, id, pitch = 0) {
+  const [s, u, f] = (HELD[id] || HELD.gun)[0], fx = Math.sin(c.h), fz = Math.cos(c.h), d = f + (GEAR[id] ? GEAR[id].muz : 0.15);
+  return [c.x + fx * d * Math.cos(pitch) - fz * s, c.y + u + 0.08 - d * Math.sin(pitch), c.z + fz * d * Math.cos(pitch) + fx * s];
+}
 function animChar(c, dt) {
   const m = c.m, sp = Math.hypot(c.vx, c.vz), t = GAME.time;
   m.g.position.set(c.x, c.y, c.z);
@@ -4144,10 +4155,11 @@ function animChar(c, dt) {
   // upper-body overlays
   if (c.state !== 'down' && !c.swim && !(pk && pk.type !== 'vault')) {
     const wid = m.wid || 'fists';
+    // written for the arm called R, which hangs on the left of the body: flipped here and back below, so people use their right hand
+    const flip = () => { [ax, bx, az, bz, el, er, gl, gr] = [bx, ax, -bz, -az, er, el, gr, gl]; bodyY = -bodyY; headY = -headY; }; flip();
     if (c.aimT > 0) {
-      const pitch = c.isPlayer ? clamp(cam.pitch * 0.9, -0.6, 0.9) : 0; headX = pitch * 0.6 + 0.05; headY = 0;
-      bx = -Math.PI / 2 + pitch; er = -0.06; bz = 0.05; bodyY = 0;
-      if (TWO_HANDED[wid]) { bx = -1.24 + pitch; er = -0.33; }
+      const pitch = c.isPlayer ? clamp(cam.pitch * 0.9, -0.6, 0.9) : 0; headX = pitch * 0.6 + 0.05;
+      bx = -Math.PI / 2 + pitch; er = -0.06; bz = 0.05; bodyY = wid === 'rpg' ? 0.3 : TWO_HANDED[wid] ? 0.5 : 0.12; headY = -bodyY * (1 - WALK_TWIST); if (TWO_HANDED[wid]) headX += 0.1;
       ax = -1.3 + pitch; az = 0.3; el = -0.5;
       rate = 22;
     } else if (c.punchT > 0) {
@@ -4162,7 +4174,7 @@ function animChar(c, dt) {
     else if (c.pose && !(c.aimT > 0) && !(c.punchT > 0)) {
       const P2 = c.pose;
       if (P2 === 'phone') { bx = -0.62; bz = -0.1; er = -1.5; headX = 0.38; headY = -0.12; }
-      else if (P2 === 'umbrella') { bx = -0.7; bz = 0.14; er = -2.3; }
+      else if (P2 === 'umbrella') { bx = -0.3; bz = 0.1; er = -1.28; }
       else if (P2 === 'talk') { const q = Math.sin(t * 3.1 + c.phase * 2); ax = -0.55 + q * 0.25; az = -0.25; el = -1.1 + q * 0.3; if (q > 0.5) { bx = -0.5; er = -1.0; } bodyY = Math.sin(t * 0.7 + c.phase) * 0.12; }
       else if (P2 === 'hands') { ax = bx = -2.85; az = -0.35; bz = 0.35; el = er = -0.45; bodyX = -0.05; }
       else if (P2 === 'cower') { hipY = 0.5; lx = rx = -1.5; lk = rk = 2.2; bodyX = 0.55; headX = 0.4; ax = bx = -2.4; az = -0.3; bz = 0.3; el = er = -2.1; }
@@ -4171,6 +4183,7 @@ function animChar(c, dt) {
       else if (P2 === 'point') { gr = 0; bx = -1.5; er = -0.1; bz = 0.05; }
       rate = 14;
     }
+    flip();
   }
   // apply: ease toward targets
   const e = direct ? 1 : Math.min(1, rate * dt);
@@ -4186,17 +4199,23 @@ function animChar(c, dt) {
   // the head stays level while the body leans, feet stay flat under the shins
   J(m.head.rotation, 'x', headX - (c.swim ? 0 : bodyX * 0.75)); J(m.head.rotation, 'y', headY - bodyY * WALK_TWIST);
   J(m.footL.rotation, 'x', c.swim ? 0.9 : clamp(-(lx + lk) * 0.75, -0.5, 0.45)); J(m.footR.rotation, 'x', c.swim ? 0.9 : clamp(-(rx + rk) * 0.75, -0.5, 0.45));
-  if (m.wmesh && m.wmesh.visible) gr = 1.35; m.grip(gl, gr);
+  const armed = m.wmesh && m.wmesh.visible; if (armed) gl = 1.35; m.grip(gl, gr);
   for (const o of [m.legL, m.legR, m.kneeL, m.kneeR, m.armL, m.armR, m.elbowL, m.elbowR]) J(o.rotation, 'y', 0);
   for (const o of [m.kneeL, m.kneeR, m.elbowL, m.elbowR]) J(o.rotation, 'z', 0);
   m.g.rotation.set(rootX, c.h, rootZ);
-  // the free hand holds the fore-end of whatever is aimed
-  c.aimK = clamp((c.aimK || 0) + (c.aimT > 0 && !c.rd && m.wmesh && m.fore ? dt * 7 : -dt * 9), 0, 1);
-  if (c.aimK > 0 && c.aimT > 0) {
-    _aim.set(...m.fore); for (let o = m.elbowR; o; o = o === m.g ? null : o.parent) { o.updateMatrix(); _aim.applyMatrix4(o.matrix); }
-    _aq.copy(m.armL.quaternion); const e0 = m.elbowL.rotation.x; reach(m.armL, m.elbowL, 0.28, 0.33, _aim.toArray(), -1, 0.7);
-    _aq.slerp(m.armL.quaternion, c.aimK); m.armL.quaternion.copy(_aq); m.elbowL.rotation.x = lerp(e0, m.elbowL.rotation.x, c.aimK); m.grip(1.1, gr);
-  }
+  // guns are held with both hands: put the right hand at the grip, point the gun, then bring the left hand to the fore-end
+  const gun = armed && m.fore && !(c.punchT > 0) && !c.swim && !pk && c.state !== 'down' && !(c.getUp > 0), aim = gun && c.aimT > 0, H = gun && (HELD[m.wid] || HELD.gun), both = aim || (gun && H[1] && !c.pose && !c.wave && c.y <= floorAt(c.x, c.z, c.y) + 0.12);
+  c.aimK = clamp((c.aimK || 0) + (both ? dt * 7 : -dt * 9), 0, 1); c.aimP = clamp((c.aimP || 0) + (aim ? dt * 9 : -dt * 5), 0, 1);
+  if (c.aimK > 0 && gun) {
+    const [A, B = A] = H, q = smooth(0, 1, H[1] ? c.aimP : 1), pit = c.isPlayer ? clamp(cam.pitch * 0.9, -0.6, 0.9) : 0, cp = Math.cos(pit), sp1 = Math.sin(pit), dy = A[1] - 1.42;
+    const x = lerp(B[0], A[0], q), y = lerp(B[1], 1.42 + dy * cp - A[2] * sp1, q) + m.hips.position.y - 0.92, z = lerp(B[2], A[2] * cp + dy * sp1, q) + Math.sin(m.body.rotation.x) * 0.45, K = c.aimK;
+    const pull = (arm, elb, b, to, out) => { _aq.copy(arm.quaternion); const e0 = elb.rotation.x; reach(arm, elb, 0.28, b, to, -1, out); _aq.slerp(arm.quaternion, K); arm.quaternion.copy(_aq); elb.rotation.x = lerp(e0, elb.rotation.x, K); };
+    m.g.updateMatrix(); pull(m.armL, m.elbowL, 0.352, _aim.set(-x, y, z).applyMatrix4(m.g.matrix).toArray(), -0.5);
+    _gq.identity(); for (let o = m.elbowL; o !== m.g; o = o.parent) _gq.premultiply(o.quaternion);
+    _gr.setFromEuler(_ge.set(-Math.PI / 2 + lerp(B[4] || 0, pit, q), lerp(B[3] || 0, 0, q), 0)); m.wmesh.quaternion.identity().slerp(_gr.premultiply(_gq.conjugate()), K);
+    _aim.set(...m.fore); for (let o = m.wmesh; o; o = o === m.g ? null : o.parent) { o.updateMatrix(); _aim.applyMatrix4(o.matrix); }
+    pull(m.armR, m.elbowR, 0.33, _aim.toArray(), -0.7); m.grip(gl, 1.1);
+  } else if (armed) m.wmesh.quaternion.identity();
   if (c.rdQ) { if (c.getUp > 0) { _rQ2.copy(m.g.quaternion); m.g.quaternion.copy(c.rdQ).slerp(_rQ2, smooth(0.65, 0.25, c.getUp)); } else c.rdQ = null; }
   m.g.position.y = c.y + yOff;
 }
@@ -4280,33 +4299,6 @@ Object.assign(VT, {
 });
 TRAFFIC_MIX.push('sportbike', 'dirtbike');
 for (const k in VT) VT[k].hp *= 5; // five times the original toughness
-function heliVMesh(type, color) {
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const OZ = 1.8; // centre the mesh on the physics box
-  const body = cgeo('hv' + color, G => {
-    const pc = C(color), wt = C(0xf4f4f4), gl = C(0x23384f), dk = C(0x2a2a2e);
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z + OZ - sz / 2, x + sx / 2, y + sy / 2, z + OZ + sz / 2, col, { bottom: true });
-    part(pc, 2.2, 1.8, 3.6, 0, 1.55, 0.3); part(gl, 2.0, 1.1, 1.0, 0, 1.78, 2.15); part(pc, 2.0, 0.6, 1.0, 0, 0.98, 2.15);
-    part(wt, 2.24, 0.25, 3.62, 0, 1.2, 0.3); part(gl, 2.25, 0.7, 1.4, 0, 1.85, 0.6);
-    part(pc, 0.5, 0.5, 4.6, 0, 1.9, -3.7); part(pc, 0.12, 1.4, 0.9, 0, 2.5, -5.8); part(pc, 1.6, 0.08, 0.6, 0, 2.0, -5.4);
-    part(dk, 0.9, 0.45, 1.2, 0, 2.62, 0.2);
-    part(dk, 0.1, 0.1, 4.0, -1.05, 0.05, 0.3); part(dk, 0.1, 0.1, 4.0, 1.05, 0.05, 0.3);
-    for (const x of [-0.95, 0.95]) for (const z of [1.3, -0.7]) part(dk, 0.08, 0.6, 0.08, x, 0.35, z);
-  });
-  const lights = cgeo('hvl', G => {
-    G.box(-1.16, 1.6, 0.6 + OZ, -1.12, 1.75, 0.9 + OZ, C(0xff2a2a), { bottom: true });
-    G.box(1.12, 1.6, 0.6 + OZ, 1.16, 1.75, 0.9 + OZ, C(0x2aff6a), { bottom: true });
-    G.box(-0.08, 2.0, -6.25 + OZ, 0.08, 2.15, -6.2 + OZ, C(0xffffff), { bottom: true });
-  });
-  const bm = new THREE.Mesh(body, CARMAT); bm.castShadow = true; bm.receiveShadow = true; g.add(bm);
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  const rotor = new THREE.Group(); rotor.position.set(0, 2.95, 0.2 + OZ); g.add(rotor);
-  for (const [sx, sz] of [[11, 0.32], [0.32, 11]]) { const b = new THREE.Mesh(BOX, TIRE); b.scale.set(sx, 0.06, sz); b.castShadow = true; rotor.add(b); }
-  const trotor = new THREE.Group(); trotor.position.set(0.2, 2.5, -5.9 + OZ); g.add(trotor);
-  const tb = new THREE.Mesh(BOX, TIRE); tb.scale.set(0.06, 1.8, 0.18); trotor.add(tb);
-  return { g, bm, lm, sirens: null, wheels: [], roofY: 2.9, rotor, trotor };
-}
-
 // riders on motorcycles
 // bend a two-part limb (a upper, b lower) so that its end reaches a point given in the bike's space; out: how far the joint splays sideways
 const _lx = new THREE.Vector3(), _ld = new THREE.Vector3(), _le = new THREE.Vector3(), _lz = new THREE.Vector3(), _lm = new THREE.Matrix4(), _ln = new THREE.Matrix4();
@@ -4422,21 +4414,6 @@ function endPara() { player.para = false; chute.visible = false; }
 function updateChute() { if (player.para) { chute.position.set(player.x, player.y, player.z); chute.rotation.set(0, player.h, 0); } }
 
 // jetskis: they only run on water and bounce off the shore, docks and seawalls
-function skiMesh(type, color) {
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const body = cgeo('ski' + color, G => {
-    const pc = C(color), wt = C(0xf4f4f4), dk = C(0x222226);
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    part(wt, 1.1, 0.42, 2.3, 0, 0.0, -0.25); part(wt, 0.76, 0.34, 0.8, 0, 0.04, 1.2); part(wt, 0.4, 0.26, 0.4, 0, 0.08, 1.7);
-    part(pc, 1.12, 0.18, 2.2, 0, 0.3, -0.25); part(pc, 0.78, 0.18, 0.8, 0, 0.3, 1.2);
-    part(dk, 0.42, 0.22, 1.1, 0, 0.5, -0.45); part(pc, 0.58, 0.34, 0.5, 0, 0.54, 0.5); part(C(0x23384f), 0.5, 0.14, 0.06, 0, 0.74, 0.74);
-    part(dk, 0.72, 0.05, 0.05, 0, 0.84, 0.48);
-  });
-  const lights = cgeo('skil', G => { G.box(-0.12, 0.3, 1.5, 0.12, 0.38, 1.56, C(0xfff3c4), { bottom: true }); G.box(-0.1, 0.32, -1.42, 0.1, 0.4, -1.36, C(0xd4202a), { bottom: true }); });
-  const bm = new THREE.Mesh(body, CARMAT); bm.castShadow = true; g.add(bm);
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  return { g, bm, lm, sirens: null, wheels: [], roofY: 0.9, seatY: 0.68 };
-}
 function stepJetski(v, dt) {
   const t = v.t;
   let fx = Math.sin(v.h), fz = Math.cos(v.h);
@@ -4485,45 +4462,6 @@ Object.assign(VT, {
 });
 VT.police.siren = true;
 TRAFFIC_MIX.push('suv', 'suv', 'suv', 'suv', 'muscle', 'muscle', 'boxtruck', 'bus');
-
-// the Bulwark: tracks, a hull, and a turret that turns on its own
-const TRACK_MAT = new THREE.MeshStandardMaterial({ color: 0x24251f, roughness: 0.95, metalness: 0.1 });
-function tankMesh(type, color) {
-  const t = VT[type], W = t.W, L = t.L;
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const pc = C(color), dk = C(0x2a2c24), lt = C(0x6f7a52);
-  const hull = cgeo('tank_hull' + color, G => {
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    for (const s of [-1, 1]) {
-      part(dk, 0.86, 0.95, L, s * (W / 2 - 0.43), 0.5, 0);
-      for (let k = 0; k < 6; k++) part(C(0x3a3c33), 0.9, 0.5, 0.5, s * (W / 2 - 0.43), 0.32, -L / 2 + 0.75 + k * (L - 1.5) / 5);
-      part(pc, 1.0, 0.1, L * 0.98, s * (W / 2 - 0.45), 1.02, 0); // track guard
-    }
-    part(pc, W - 1.7, 0.95, L * 0.92, 0, 0.82, 0);
-    part(pc, W - 1.0, 0.45, L * 0.7, 0, 1.3, -L * 0.06);
-    part(lt, W - 1.2, 0.35, 0.8, 0, 1.15, L * 0.38); // glacis
-    part(dk, 0.6, 0.3, 1.2, -0.7, 1.6, -L * 0.36); part(dk, 0.6, 0.3, 1.2, 0.7, 1.6, -L * 0.36); // engine deck
-    part(C(0xfafafa), 0.55, 0.55, 0.02, W / 2 - 0.86 + 0.012, 0.95, -L * 0.15);
-    part(C(0xfafafa), 0.55, 0.55, 0.02, -W / 2 + 0.86 - 0.012, 0.95, -L * 0.15);
-  });
-  const bm = new THREE.Mesh(hull, CARMAT); bm.castShadow = true; bm.receiveShadow = true; g.add(bm);
-  const turret = new THREE.Group(); turret.position.set(0, 1.52, -0.3); g.add(turret);
-  const tg = cgeo('tank_tur' + color, G => {
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    part(pc, 2.3, 0.8, 3.0, 0, 0.4, 0); part(lt, 1.9, 0.3, 0.6, 0, 0.55, 1.62);
-    part(dk, 0.66, 0.18, 0.66, 0.55, 0.88, -0.45); part(dk, 0.5, 0.14, 0.5, -0.55, 0.86, -0.3);
-    part(dk, 0.06, 0.8, 0.06, -0.8, 1.2, -1.2); // antenna
-    part(C(0x3a3c33), 2.4, 0.55, 0.6, 0, 0.4, -1.75); // bustle
-  });
-  const tm = new THREE.Mesh(tg, CARMAT); tm.castShadow = true; turret.add(tm);
-  const barrel = new THREE.Group(); barrel.position.set(0, 0.45, 1.5); turret.add(barrel);
-  const bg = cgeo('tank_bar', G => { G.box(-0.12, -0.12, 0, 0.12, 0.12, 4.4, C(0x3d4430), { bottom: true }); G.box(-0.2, -0.2, 3.9, 0.2, 0.2, 4.5, C(0x2a2c24), { bottom: true }); G.box(-0.25, -0.25, -0.1, 0.25, 0.25, 0.5, C(0x3d4430), { bottom: true }); });
-  const bmesh = new THREE.Mesh(bg, CARMAT); bmesh.castShadow = true; barrel.add(bmesh);
-  const lights = cgeo('lt' + type, G => { for (const s of [-1, 1]) { G.box(s * 1.0 - 0.14, 1.1, L / 2 - 0.05, s * 1.0 + 0.14, 1.28, L / 2 + 0.04, C(0xfff3c4)); G.box(s * 1.1 - 0.12, 1.0, -L / 2 - 0.04, s * 1.1 + 0.12, 1.14, -L / 2 + 0.04, C(0xd4202a)); } });
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  const beamG = new THREE.Group(); lm.add(beamG);
-  return { g, bm, lm, sirens: null, wheels: [], roofY: 2.6, beamG, turret, barrel, extra: [tm, bmesh] };
-}
 
 // ---------- crash physics: spin from off-centre hits, dents, debris ----------
 function crashSpin(v, px, pz, Jx, Jz) {
@@ -4576,11 +4514,16 @@ function crashJolt(v, imp) {
 
 // ---------- projectiles: rockets, tank shells ----------
 const shells = [];
-const SHELL_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.9);
-const SHELL_MAT = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+const SHELL_GLOW = new THREE.SphereGeometry(1, 10, 8), SHELL_MAT = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+// a finned rocket or a pointed shell, nose along z, with a glow at the tail
+const shellGeo = rocket => cgeo('shell' + rocket, G => placed(G, along([0, 0, 0], [0, 0, 1]), () => {
+  if (!rocket) { G.lathe([[0.0005, -0.24], [0.055, -0.24], [0.06, -0.2], [0.06, 0.02], [0.045, 0.16], [0.02, 0.28], [0.0005, 0.32]], 16, GS); G.lathe([[0.0615, -0.17], [0.0615, -0.12]], 16, GBR); return; }
+  G.lathe([[0.0005, -0.4], [0.022, -0.4], [0.022, 0.0], [0.03, 0.03], [0.056, 0.13], [0.057, 0.17], [0.045, 0.25], [0.018, 0.36], [0.0005, 0.39]], 18, tint(3, 0x34341e));
+  for (let k = 0; k < 4; k++) placed(G, new THREE.Matrix4().makeRotationY(k / 4 * TAU), () => G.box(0.02, -0.4, -0.0025, 0.1, -0.29, 0.0025, GS, { bottom: true }));
+}));
 function fireProjectile(x, y, z, dx, dy, dz, speed, by, o) {
   o = o || {};
-  const m = new THREE.Mesh(SHELL_GEO, SHELL_MAT); m.position.set(x, y, z); m.lookAt(x + dx, y + dy, z + dz); scene.add(m);
+  const m = new THREE.Mesh(shellGeo(!!o.smoke), GEARMAT), glow = new THREE.Mesh(SHELL_GLOW, SHELL_MAT); glow.position.z = o.smoke ? -0.44 : -0.27; glow.scale.set(0.05, 0.05, o.smoke ? 0.22 : 0.09); m.add(glow); m.scale.setScalar(1.5); m.position.set(x, y, z); m.lookAt(x + dx, y + dy, z + dz); scene.add(m);
   shells.push({ x, y, z, vx: dx * speed, vy: dy * speed, vz: dz * speed, by, t: o.life || 3, R: o.R || 7.5, power: o.power || 1, m, smoke: !!o.smoke, skip: o.skip || null, g: o.g == null ? 3 : o.g });
 }
 function updateShells(dt) {
@@ -4858,6 +4801,489 @@ function truckGeo(type) {
   const key = 'truck' + type; if (carGeos[key]) return carGeos[key];
   const t = TRUCKS[VT[type].body], make = hi => { const B = { G: new Geo(), GL: new Geo(), LT: new Geo(), hi }; t.make(B); return B; }, A = make(true), Z = make(false);
   return carGeos[key] = { hi: A.G.build(), lo: Z.G.build(), glass: A.GL.build(), lights: A.LT.build(), tips: [], front: [new THREE.Vector3(...t.lamp)], seat: new THREE.Vector3(...t.seat), ax: t.ax };
+}
+// ---------- guns and things people carry, modelled at life size: x sideways, y up, z towards the muzzle, the gripping hand at the origin. All makes are invented ----------
+// one material for all of it; the kinds from tint(): 0 smooth plastic or paint, 1 oiled wood, 2 satin steel, 3 matt polymer, rubber or cloth
+const GEARMAT = envMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }), 1.0);
+GEARMAT.onBeforeCompile = sh => {
+  sh.vertexShader = 'varying vec3 vOP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vOP = position;');
+  sh.fragmentShader = `varying vec3 vOP; float gK, gN;
+float gh(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float gn(vec3 p){ vec3 i = floor(p), f = fract(p); f *= f * (3.0 - 2.0 * f); return mix(mix(mix(gh(i), gh(i + vec3(1, 0, 0)), f.x), mix(gh(i + vec3(0, 1, 0)), gh(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(gh(i + vec3(0, 0, 1)), gh(i + vec3(1, 0, 1)), f.x), mix(gh(i + vec3(0, 1, 1)), gh(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+` + sh.fragmentShader
+    .replace('#include <color_fragment>', `gK = floor(vColor.r * 0.5 + 0.02); diffuseColor.rgb = vec3(vColor.r - gK * 2.0, vColor.gb); gN = gn(vOP * 90.0);
+  if (gK == 1.0) { float g = gn(vec3(vOP.x * 60.0, vOP.y * 9.0, vOP.z * 90.0)) * 0.6 + gn(vec3(vOP.x * 260.0, vOP.y * 24.0, vOP.z * 380.0)) * 0.4; diffuseColor.rgb *= 0.55 + 0.85 * g; } // grain runs along the barrel
+  else if (gK == 2.0) diffuseColor.rgb *= 0.9 + 0.22 * gN;`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gK == 2.0 ? 0.3 + 0.2 * gN : gK == 3.0 ? 0.74 : gK == 1.0 ? 0.4 : 0.32;')
+    .replace('#include <metalnessmap_fragment>', '#ifdef USE_ENVMAP\n  float metalnessFactor = gK == 2.0 ? 0.88 : 0.0;\n#else\n  float metalnessFactor = 0.0;\n#endif')
+    .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  if (gK == 3.0) normal = normalize(normal + (vec3(gh(floor(vOP * 1500.0)), gh(floor(vOP * 1500.0) + 7.0), 0.5) - 0.5) * 0.16 * (1.0 - smoothstep(0.0003, 0.0009, length(fwidth(vOP)))));');
+};
+// round off the corners of an outline of [z, y, radius?] points
+function fillet(pts, n = 3) {
+  const out = [];
+  pts.forEach(([z, y, r], i) => {
+    if (!r) { out.push([z, y]); return; }
+    const a = pts[(i + pts.length - 1) % pts.length], b = pts[(i + 1) % pts.length], u = [a[0] - z, a[1] - y], v = [b[0] - z, b[1] - y], lu = Math.hypot(...u), lv = Math.hypot(...v), d = Math.min(r, lu * 0.48, lv * 0.48);
+    const A = [z + u[0] / lu * d, y + u[1] / lu * d], B = [z + v[0] / lv * d, y + v[1] / lv * d];
+    for (let k = 0; k <= n; k++) { const t = k / n; out.push([0, 1].map(q => (1 - t) * (1 - t) * A[q] + 2 * t * (1 - t) * [z, y][q] + t * t * B[q])); }
+  });
+  return out;
+}
+// a flat part cut to an outline: half thickness w, edges rounded over b in k steps
+function plate(G, pts, w, col, { x = 0, b = 0.002, k = 1, n = 3 } = {}) {
+  let P = fillet(pts, n); const m = P.length, area = P.reduce((s, p, i) => { const q = P[(i + 1) % m]; return s + p[0] * q[1] - q[0] * p[1]; }, 0); if (area < 0) P.reverse();
+  const E = P.map((p, i) => { const q = P[(i + 1) % m], d = [q[0] - p[0], q[1] - p[1]], l = Math.hypot(...d) || 1; return [d[1] / l, -d[0] / l]; }); // outward normal of each edge
+  const V = P.map((p, i) => { const a = E[(i + m - 1) % m], c = E[i], s = [a[0] + c[0], a[1] + c[1]], l = Math.hypot(...s) || 1, h = Math.max(0.5, l / 2); return { u: [s[0] / l, s[1] / l], h, soft: a[0] * c[0] + a[1] * c[1] > 0.72 }; });
+  const put = (p, d, X, nm) => { const v = G.p.length / 3; G.p.push(X, p[1] - d[1], p[0] - d[0]); G.n.push(nm[0], nm[2], nm[1]); G.c.push(col.r, col.g, col.b); G.uv.push(0, 0); return v; };
+  const inset = (i, q) => [V[i].u[0] * q / V[i].h, V[i].u[1] * q / V[i].h], rings = steps(0, Math.PI / 2, k).map(a => [b * (1 - Math.cos(a)), w - b + b * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  for (const s of [1, -1]) {
+    const R = s > 0 ? rings : rings.slice(); // edge strip, then the flat cheek
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m, na = V[i].soft ? V[i].u : E[i], nb = V[j].soft ? V[j].u : E[i], N = (q, c, t) => [s * t, q[0] * c, q[1] * c];
+      const all = [[0, 0, 1, 0], ...R];
+      for (let r = 0; r + 1 < all.length; r++) { const [d0, x0, c0, t0] = all[r], [d1, x1, c1, t1] = all[r + 1], a = put(P[i], inset(i, d0), x + s * x0, N(na, c0, t0)), c = put(P[j], inset(j, d0), x + s * x0, N(nb, c0, t0)), e = put(P[j], inset(j, d1), x + s * x1, N(nb, c1, t1)), f = put(P[i], inset(i, d1), x + s * x1, N(na, c1, t1)); if (s > 0) G.idx.push(a, f, e, a, e, c); else G.idx.push(a, e, f, a, c, e); }
+    }
+    const Q = P.map((p, i) => { const d = inset(i, b); return new THREE.Vector2(p[0] - d[0], p[1] - d[1]); }), i0 = Q.map(q => put([q.x, q.y], [0, 0], x + s * w, [s, 0, 0]));
+    for (const [a, c, e] of THREE.ShapeUtils.triangulateShape(Q, [])) { const up = (Q[c].x - Q[a].x) * (Q[e].y - Q[a].y) - (Q[c].y - Q[a].y) * (Q[e].x - Q[a].x) > 0; if (up === (s < 0)) G.idx.push(i0[a], i0[c], i0[e]); else G.idx.push(i0[a], i0[e], i0[c]); }
+  }
+}
+const GS = tint(2, 0x2e3135), GB = tint(2, 0x1d1f22), GP = tint(3, 0x17181a), GT = tint(3, 0x564127), GO = tint(3, 0x2f2d1b), GW = tint(1, 0x5a2a10), GR = tint(3, 0x0e0e0f), GH = tint(2, 0x9a9ea3), GBR = tint(2, 0xb48a3a), GG = tint(3, 0x040405);
+// the bits every gun shares
+function gunKit(G, hi) {
+  const seg = hi ? 18 : 7, rod = (x, y, z0, z1, r, col, n) => placed(G, along([x, y, z0], [0, 0, 1]), () => { const L = z1 - z0, c = Math.min(0.0014, r * 0.25, L * 0.2); G.lathe(typeof r === 'number' ? [[0.0003, 0], [r - c, 0], [r, c], [r, L - c], [r - c, L], [0.0003, L]] : r, n || seg, col); });
+  const box = (x, y, z, sx, sy, sz, col) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
+  const K = {
+    rod, box, both: (x, ...a) => { box(x, ...a); box(-x, ...a); }, plate: (pts, w, col, o = {}) => plate(G, pts, w, col, hi ? o : { ...o, k: 1, n: 1 }), pipe: (p, r, c, o) => tube(G, p, r, hi ? 8 : 4, c, Object.assign({ sub: hi ? 5 : 2 }, o)),
+    bore: (y, z, r, x = 0) => dome(G, [x, y, z + 0.0004], [0, 0, 1], r, 0.0002, GG, hi ? 14 : 6),
+    rail: (y, z0, z1, w = 0.0105) => { box(0, y + 0.0015, (z0 + z1) / 2, w * 1.5, 0.003, z1 - z0, GB); if (hi) for (let z = z0 + 0.003; z < z1 - 0.004; z += 0.01) box(0, y + 0.0045, z + 0.0025, w * 2, 0.0035, 0.0052, GB); else box(0, y + 0.004, (z0 + z1) / 2, w * 2, 0.003, z1 - z0, GB); },
+    // guard, trigger and grip below a receiver whose underside is at y
+    trigger: (y, z = 0.048, col = GP) => { K.pipe([[0, y - 0.002, z - 0.026], [0, y - 0.028, z - 0.022], [0, y - 0.033, z], [0, y - 0.028, z + 0.024], [0, y - 0.002, z + 0.03]], 0.0032, col); if (hi) K.pipe([[0, y, z - 0.004], [0, y - 0.012, z + 0.001], [0, y - 0.022, z - 0.002]], 0.0026, GS, { sub: 3 }); },
+    grip: (y, col = GP) => { K.plate([[-0.027, y, 0.004], [0.024, y, 0.004], [0.017, y - 0.03, 0.02], [0.006, y - 0.1, 0.01], [-0.036, y - 0.104, 0.008], [-0.036, y - 0.06, 0.03], [-0.025, y - 0.022, 0.02]], 0.0145, col, { b: 0.0085, k: 3 }); if (hi) for (let k = 0; k < 6; k++) K.both(0.0143, y - 0.036 - k * 0.009, -0.013 - k * 0.0016, 0.0016, 0.0042, 0.024, GR); },
+    port: (y, z, L, h, x) => { box(x, y, z, 0.0016, h, L, GH); box(x + 0.0004, y - h * 0.62, z, 0.0022, h * 0.3, L * 1.08, GB); },
+    scope: (y, z0, z1, r) => { const L = z1 - z0; rod(0, y, z0, z1, [[0.0003, 0.002], [r * 1.25, 0.002], [r * 1.36, 0], [r * 1.36, L * 0.13], [r, L * 0.2], [r, L * 0.68], [r * 1.7, L * 0.82], [r * 1.7, L], [r * 1.55, L], [r * 1.5, L - 0.008], [0.0003, L - 0.008]], GP, hi ? 24 : 8);
+      dome(G, [0, y, z1 - 0.0075], [0, 0, 1], r * 1.5, 0.002, tint(2, 0x2c4a7c), hi ? 20 : 8); dome(G, [0, y, z0 + 0.0016], [0, 0, -1], r * 1.2, 0.002, tint(2, 0x3a3f58), hi ? 16 : 6);
+      placed(G, along([0, y + r * 0.8, z0 + L * 0.44], [0, 1, 0]), () => G.lathe([[r * 0.62, 0], [r * 0.62, r * 0.5], [r * 0.72, r * 0.55], [r * 0.72, r * 1.05], [0.0003, r * 1.1]], hi ? 16 : 6, GB)); placed(G, along([r * 0.8, y, z0 + L * 0.44], [1, 0, 0]), () => G.lathe([[r * 0.62, 0], [r * 0.72, r * 0.5], [r * 0.72, r], [0.0003, r * 1.05]], hi ? 16 : 6, GB));
+      for (const t of [0.27, 0.61]) { rod(0, y, z0 + L * t - 0.007, z0 + L * t + 0.007, r * 1.16, GB); K.plate([[z0 + L * t - 0.009, y - r * 0.6], [z0 + L * t + 0.009, y - r * 0.6], [z0 + L * t + 0.011, y - r - 0.016], [z0 + L * t - 0.011, y - r - 0.016]], r * 0.8, GB, { b: 0.001 }); } },
+    // legs folded forward under the barrel
+    bipod: (y, z, L, a = 0.12) => { box(0, y + 0.004, z, 0.034, 0.014, 0.022, GB); for (const s of [1, -1]) { K.pipe([[s * 0.014, y, z], [s * 0.02, y - a * L, z + L * 0.72]], 0.0055, GB); K.pipe([[s * 0.02, y - a * L, z + L * 0.7], [s * 0.022, y - a * L * 1.4, z + L]], 0.004, GS); box(s * 0.022, y - a * L * 1.4 - 0.003, z + L, 0.012, 0.012, 0.02, GR); } },
+    butt: (z, y0, y1, w) => K.plate([[z + 0.001, y0, 0.005], [z + 0.001, y1, 0.005], [z - 0.016, y1 - 0.004, 0.008], [z - 0.019, (y0 + y1) / 2, 0.01], [z - 0.014, y0 + 0.004, 0.008]], w, GR, { b: 0.005, k: 2 })
+  };
+  return K;
+}
+// muz: how far ahead of the grip the muzzle is; fore: where the other palm goes [z, y]
+const GEAR = {
+  pistol: { muz: 0.147, fore: [0.004, -0.018], draw(G, K, hi) {
+    const { box, both, rod } = K, SL = GB;
+    K.plate([[-0.05, 0.041, 0.004], [0.134, 0.041, 0.003], [0.134, 0.027, 0.005], [0.066, 0.025], [0.03, 0.022], [0.023, 0.014, 0.008], [0.016, -0.02, 0.02], [0.009, -0.06, 0.004], [-0.036, -0.064, 0.004], [-0.034, -0.04, 0.02], [-0.027, -0.008, 0.02], [-0.036, 0.018, 0.012], [-0.054, 0.031, 0.006]], 0.0132, GP, { b: 0.0045, k: 3 });
+    K.plate([[0.012, -0.059], [0.0095, -0.071, 0.004], [-0.043, -0.075, 0.005], [-0.039, -0.062]], 0.0135, GP, { b: 0.003 });
+    K.plate([[-0.051, 0.0405], [0.143, 0.0405], [0.143, 0.06, 0.006], [0.137, 0.0685, 0.004], [-0.046, 0.0685, 0.004], [-0.051, 0.06]], 0.0132, SL, { b: 0.0036, k: 2 });
+    K.trigger(0.026, 0.046); rod(0, 0.0565, 0.13, 0.1475, 0.0072, GH); K.bore(0.0565, 0.1475, 0.0047); box(0, 0.047, 0.1432, 0.008, 0.007, 0.001, GG);
+    box(0, 0.0708, -0.04, 0.02, 0.005, 0.009, GB); box(0, 0.0712, 0.13, 0.0036, 0.0055, 0.008, GB); K.port(0.0615, 0.045, 0.034, 0.013, 0.0128); box(0, 0.0688, 0.045, 0.02, 0.001, 0.034, GH);
+    if (!hi) return;
+    for (let k = 0; k < 8; k++) both(0.0131, 0.0545, -0.044 + k * 0.0052, 0.0012, 0.02, 0.0021, GG); for (let k = 0; k < 5; k++) both(0.0131, 0.0545, 0.108 + k * 0.0052, 0.0012, 0.02, 0.0021, GG);
+    for (let r = 0; r < 9; r++) for (let q = 0; q < 6; q++) both(0.0131, 0.008 - r * 0.0066, -0.02 + q * 0.0062 - r * 0.0014, 0.001, 0.0034, 0.0034, GR);
+    both(0.0138, 0.036, 0.012, 0.002, 0.004, 0.026, GS); both(0.014, 0.034, 0.05, 0.002, 0.004, 0.012, GS); for (let k = 0; k < 3; k++) box(0, 0.0262, 0.092 + k * 0.012, 0.024, 0.0025, 0.005, GG);
+    dome(G, [0.0055, 0.072, -0.0446], [0, 0, -1], 0.0014, 0.0003, WHITE, 8); dome(G, [-0.0055, 0.072, -0.0446], [0, 0, -1], 0.0014, 0.0003, WHITE, 8); dome(G, [0, 0.0722, 0.1258], [0, 0, -1], 0.0013, 0.0003, WHITE, 8);
+  } },
+  revolver: { muz: 0.214, fore: [0.004, -0.018], draw(G, K, hi) {
+    const { box, rod } = K, N = GH;
+    K.plate([[-0.04, 0.03, 0.01], [-0.03, 0.07, 0.008], [0.062, 0.079, 0.003], [0.062, 0.018, 0.004], [0.03, 0.02, 0.006], [0.012, 0.012, 0.01], [-0.02, 0.012, 0.012]], 0.0095, N, { b: 0.003, k: 2 });
+    K.plate([[-0.036, 0.034, 0.012], [0.008, 0.022, 0.012], [0.018, -0.01, 0.02], [0.004, -0.045, 0.02], [0.01, -0.078, 0.01], [-0.034, -0.084, 0.012], [-0.03, -0.045, 0.02], [-0.026, -0.005, 0.02], [-0.046, 0.022, 0.01]], 0.0155, GW, { b: 0.009, k: 3 });
+    rod(0, 0.05, 0.004, 0.05, [[0.0003, 0], [0.016, 0], [0.0198, 0.003], [0.0198, 0.043], [0.0175, 0.046], [0.0003, 0.046]], N, hi ? 30 : 10);
+    if (hi) for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + 0.52; K.pipe([[Math.cos(a) * 0.0205, 0.05 + Math.sin(a) * 0.0205, 0.02], [Math.cos(a) * 0.0205, 0.05 + Math.sin(a) * 0.0205, 0.0502]], 0.0036, GS); dome(G, [Math.cos(a + 0.52) * 0.0125, 0.05 + Math.sin(a + 0.52) * 0.0125, 0.0502], [0, 0, 1], 0.0045, 0.0003, GG, 10); }
+    K.plate([[0.06, 0.052, 0.002], [0.206, 0.052, 0.004], [0.212, 0.06], [0.212, 0.076, 0.003], [0.06, 0.078]], 0.0088, N, { b: 0.004, k: 2 }); rod(0, 0.0655, 0.1, 0.214, 0.0092, N); K.bore(0.0655, 0.214, 0.0056); K.plate([[0.06, 0.053], [0.06, 0.036, 0.004], [0.185, 0.038, 0.008], [0.2, 0.053]], 0.0062, N, { b: 0.0025 });
+    K.plate([[0.178, 0.077], [0.206, 0.077], [0.204, 0.087, 0.002], [0.198, 0.087, 0.002]], 0.0015, GB, { b: 0.0004 }); box(0, 0.08, -0.012, 0.014, 0.006, 0.012, GB);
+    K.plate([[-0.03, 0.045], [-0.02, 0.07], [-0.026, 0.078], [-0.044, 0.084, 0.003], [-0.046, 0.079], [-0.034, 0.066], [-0.04, 0.05]], 0.004, GS, { b: 0.001 }); K.trigger(0.021, 0.04, N);
+    if (hi) { for (let k = 0; k < 5; k++) box(0, 0.0785, 0.075 + k * 0.022, 0.006, 0.003, 0.012, GB); dome(G, [0.0152, -0.02, -0.006], [1, 0, 0], 0.005, 0.0012, GBR, 12); dome(G, [-0.0152, -0.02, -0.006], [-1, 0, 0], 0.005, 0.0012, GBR, 12); }
+  } },
+  smg: { muz: 0.268, fore: [0.135, 0.002], draw(G, K, hi) {
+    const { box, both, rod } = K;
+    K.plate([[-0.125, 0.046, 0.004], [0.17, 0.046, 0.004], [0.17, 0.094, 0.008], [-0.112, 0.094, 0.01], [-0.125, 0.08, 0.004]], 0.0192, GP, { b: 0.0045, k: 2 }); K.plate([[-0.1, 0.08], [0.168, 0.08], [0.168, 0.0975, 0.004], [-0.09, 0.0975, 0.006]], 0.0145, GB, { b: 0.003 });
+    K.grip(0.048); K.plate([[0.01, -0.05], [0.0035, -0.165, 0.003], [-0.034, -0.167, 0.003], [-0.03, -0.05]], 0.0105, GB, { b: 0.002 }); K.trigger(0.047, 0.05); K.rail(0.097, -0.08, 0.16);
+    rod(0, 0.072, 0.168, 0.232, 0.0155, GB); rod(0, 0.072, 0.23, 0.268, 0.0085, GS); K.bore(0.072, 0.268, 0.005); if (hi) for (let k = 0; k < 3; k++) for (let a = 0; a < 6; a++) { const t = a / 6 * TAU; dome(G, [Math.cos(t) * 0.0156, 0.072 + Math.sin(t) * 0.0156, 0.184 + k * 0.016], [Math.cos(t), Math.sin(t), 0], 0.0042, 0.0002, GG, 10); }
+    K.plate([[0.115, 0.047], [0.155, 0.047], [0.15, 0.0, 0.01], [0.153, -0.045, 0.01], [0.122, -0.047, 0.01], [0.121, 0.0, 0.01]], 0.0135, GP, { b: 0.007, k: 3 }); if (hi) for (let k = 0; k < 5; k++) box(0, 0.024 - k * 0.013, 0.137, 0.0285, 0.003, 0.026, GR);
+    for (const s of [1, -1]) K.pipe([[s * 0.0215, 0.07, -0.085], [s * 0.0215, 0.07, -0.26], [s * 0.019, 0.066, -0.29]], 0.0048, GS); K.plate([[-0.282, 0.085, 0.006], [-0.297, 0.085, 0.006], [-0.303, -0.03, 0.008], [-0.288, -0.03, 0.006]], 0.0215, GR, { b: 0.004, k: 2 });
+    // small open sight
+    box(0, 0.107, 0.02, 0.026, 0.007, 0.042, GB); K.plate([[0.006, 0.11], [0.034, 0.11], [0.03, 0.142, 0.004], [0.012, 0.142, 0.004]], 0.0022, GP, { x: 0.0155, b: 0.0006 }); K.plate([[0.006, 0.11], [0.034, 0.11], [0.03, 0.142, 0.004], [0.012, 0.142, 0.004]], 0.0022, GP, { x: -0.0155, b: 0.0006 }); box(0, 0.1415, 0.021, 0.032, 0.003, 0.018, GP); box(0, 0.125, 0.022, 0.029, 0.028, 0.0015, tint(2, 0x35507a));
+    K.port(0.078, 0.06, 0.05, 0.017, 0.0193); if (hi) { box(-0.022, 0.084, 0.13, 0.014, 0.008, 0.012, GS); both(0.0195, 0.053, -0.01, 0.003, 0.006, 0.016, GS); for (let k = 0; k < 6; k++) both(0.0194, 0.063, -0.105 + k * 0.008, 0.001, 0.018, 0.003, GG); }
+  } },
+  shotgun: { muz: 0.72, fore: [0.31, -0.012], draw(G, K, hi) {
+    const { box, both, rod } = K;
+    K.plate([[0.05, 0.052, 0.004], [-0.01, 0.022, 0.03], [-0.07, 0.014, 0.03], [-0.3, 0.012, 0.004], [-0.312, -0.05, 0.02], [-0.304, -0.118, 0.006], [-0.15, -0.066, 0.05], [-0.045, -0.026, 0.03], [0.012, -0.026, 0.02], [0.05, -0.002, 0.004]], 0.0185, GW, { b: 0.0125, k: 4, n: 4 }); K.butt(-0.304, -0.118, 0.012, 0.0185);
+    K.plate([[0.042, -0.004, 0.006], [0.24, 0.002, 0.004], [0.24, 0.064, 0.006], [0.075, 0.07, 0.02], [0.042, 0.05, 0.01]], 0.0178, GB, { b: 0.005, k: 2 }); K.trigger(-0.001, 0.078, GB);
+    rod(0, 0.05, 0.236, 0.72, [[0.0125, 0], [0.0122, 0.05], [0.0112, 0.46], [0.0112, 0.484], [0.0098, 0.484], [0.0095, 0.45]], GB); K.bore(0.05, 0.69, 0.0098); rod(0, 0.0215, 0.236, 0.6, 0.0122, GB); rod(0, 0.0215, 0.598, 0.622, 0.0138, GS); K.plate([[0.585, 0.013], [0.598, 0.013], [0.598, 0.062, 0.004], [0.585, 0.062, 0.004]], 0.0145, GB, { b: 0.002 });
+    const n = hi ? 9 : 1, F = [[0.0125, 0], [0.021, 0.003]]; for (let k = 0; k < n; k++) { const a = 0.012 + k * 0.0158; F.push([0.0236, a], [0.0236, a + 0.009], [0.0212, a + 0.011], [0.0212, a + 0.0135]); } F.push([0.0225, 0.158], [0.019, 0.166], [0.0125, 0.166]); rod(0, 0.022, 0.235, 0.4, F, GW, hi ? 22 : 8);
+    if (hi) { for (let z = 0.27; z < 0.71; z += 0.035) box(0, 0.0635, z, 0.004, 0.006, 0.006, GB); } box(0, 0.068, 0.475, 0.0065, 0.0025, 0.48, GB); dome(G, [0, 0.069, 0.706], [0, 1, 0], 0.0026, 0.0042, GBR, 10);
+    K.port(0.044, 0.165, 0.07, 0.02, 0.0179); box(0, -0.0005, 0.17, 0.02, 0.003, 0.075, GG);
+    for (let k = 0; k < 5; k++) placed(G, along([-0.0265, 0.005, 0.085 + k * 0.0235], [0, 1, 0]), () => { G.lathe([[0.0003, 0], [0.0102, 0], [0.0102, 0.013], [0.0096, 0.014]], hi ? 12 : 6, GBR); G.lathe([[0.0096, 0.014], [0.0096, 0.052], [0.007, 0.055], [0.0003, 0.055]], hi ? 12 : 6, new THREE.Color(0x9c1a16)); }); box(-0.019, 0.03, 0.132, 0.004, 0.02, 0.124, GR);
+  } },
+  rifle: { muz: 0.545, fore: [0.27, 0.026], draw(G, K, hi) {
+    const { box, both, rod } = K, y = 0.082, F = GT;
+    K.plate([[-0.078, 0.05, 0.006], [-0.078, 0.07], [0.124, 0.07], [0.124, 0.008, 0.003], [0.062, 0.008, 0.003], [0.058, 0.038, 0.006], [0.02, 0.043, 0.006], [-0.03, 0.043, 0.01]], 0.0125, GB, { b: 0.0028, k: 2 }); K.plate([[0.0615, 0.034], [0.1255, 0.034], [0.1255, 0.004, 0.003], [0.0605, 0.004, 0.003]], 0.015, GB, { b: 0.003 });
+    K.plate([[-0.08, 0.069], [0.136, 0.069], [0.136, 0.1, 0.004], [-0.074, 0.1, 0.004], [-0.082, 0.088, 0.004]], 0.0148, GB, { b: 0.004, k: 2 }); K.rail(0.099, -0.072, 0.396); K.grip(0.046, F); K.trigger(0.044, 0.044, GB);
+    // handguard, eight sided with slots
+    rod(0, y, 0.136, 0.398, [[0.012, 0], [0.0225, 0.001], [0.0235, 0.004], [0.0235, 0.256], [0.021, 0.262], [0.009, 0.262]], F, 8);
+    if (hi) for (const s of [1, -1]) for (let k = 0; k < 6; k++) box(s * 0.0219, y, 0.162 + k * 0.04, 0.0014, 0.0065, 0.026, GG);
+    rod(0, y, 0.396, 0.505, 0.0082, GS); rod(0, y, 0.412, 0.436, 0.0125, GB); rod(0, y, 0.5, 0.545, [[0.008, 0], [0.0112, 0.002], [0.0112, 0.043], [0.0098, 0.045], [0.006, 0.045]], GB); K.bore(y, 0.544, 0.0062); if (hi) for (let a = 0; a < 5; a++) { const t = a / 5 * Math.PI; box(Math.cos(t) * 0.0106, y + Math.sin(t) * 0.0106, 0.528, 0.0026, 0.0026, 0.02, GG); }
+    // curved magazine
+    const M = steps(0, 1, hi ? 7 : 2); K.plate([...M.map(t => [0.12 + 0.026 * t * t, 0.008 - 0.142 * t]), ...M.slice().reverse().map(t => [0.066 + 0.026 * t * t - 0.004 * t, 0.008 - 0.15 * t])], 0.0112, GP, { b: 0.0025 }); K.plate([[0.147, -0.13], [0.15, -0.141, 0.003], [0.086, -0.151, 0.003], [0.086, -0.139]], 0.0132, GP, { b: 0.002 }); if (hi) for (let k = 0; k < 4; k++) both(0.0113, -0.035 - k * 0.022, 0.095 + k * k * 0.0022, 0.0012, 0.005, 0.04, GR);
+    // stock on its tube
+    rod(0, y, -0.2, -0.078, 0.0148, GB); K.plate([[-0.13, 0.104, 0.008], [-0.322, 0.104, 0.006], [-0.328, -0.03, 0.006], [-0.306, -0.036, 0.008], [-0.285, 0.018, 0.02], [-0.19, 0.048, 0.02], [-0.13, 0.058, 0.008]], 0.0165, F, { b: 0.006, k: 3 }); K.butt(-0.322, -0.032, 0.103, 0.0165);
+    // sight: a short tube with a red dot
+    box(0, 0.11, 0.05, 0.024, 0.01, 0.046, GB); rod(0, 0.137, 0.018, 0.084, [[0.0165, 0.004], [0.0185, 0], [0.0205, 0.002], [0.0205, 0.018], [0.0188, 0.022], [0.0188, 0.044], [0.0208, 0.048], [0.0208, 0.064], [0.0185, 0.066], [0.0165, 0.06]], GP, hi ? 26 : 8); dome(G, [0, 0.137, 0.077], [0, 0, 1], 0.0175, 0.002, tint(2, 0x8a2f2a), hi ? 20 : 8); dome(G, [0, 0.137, 0.024], [0, 0, -1], 0.0175, 0.002, tint(2, 0x2c3a5c), hi ? 20 : 8); placed(G, along([0, 0.155, 0.05], [0, 1, 0]), () => G.lathe([[0.008, 0], [0.008, 0.007], [0.0003, 0.0075]], hi ? 14 : 6, GB));
+    K.port(0.083, 0.055, 0.055, 0.014, 0.0149); if (!hi) return;
+    box(0, 0.094, -0.082, 0.036, 0.006, 0.014, GB); both(0.0135, 0.054, -0.012, 0.003, 0.006, 0.016, GS); rod(0.018, 0.08, -0.028, -0.008, 0.005, GB); both(0.0128, 0.055, 0.09, 0.0026, 0.009, 0.012, GS); K.plate([[0.37, 0.106], [0.392, 0.106], [0.39, 0.114, 0.002], [0.372, 0.114, 0.002]], 0.009, GB, { b: 0.001 }); K.pipe([[0, 0.05, -0.29], [0.004, 0.03, -0.297], [0, 0.012, -0.303]], 0.0022, GS);
+  } },
+  dmr: { muz: 0.72, fore: [0.28, 0.022], draw(G, K, hi) {
+    const { box, both, rod } = K, y = 0.08;
+    K.plate([[-0.1, 0.036, 0.01], [0.15, 0.036, 0.004], [0.15, 0.094, 0.006], [-0.08, 0.098, 0.012], [-0.1, 0.085, 0.01]], 0.0168, GB, { b: 0.004, k: 2 }); K.grip(0.04, GW); K.trigger(0.038, 0.046, GB);
+    K.plate([[-0.09, 0.09, 0.008], [-0.14, 0.076, 0.03], [-0.325, 0.07, 0.004], [-0.332, -0.055, 0.006], [-0.29, -0.052, 0.03], [-0.13, 0.026, 0.04], [-0.09, 0.034, 0.006]], 0.0185, GW, { b: 0.011, k: 4, n: 4 }); K.butt(-0.324, -0.055, 0.069, 0.0185); K.plate([[-0.17, 0.074], [-0.29, 0.071], [-0.286, 0.094, 0.01], [-0.176, 0.096, 0.01]], 0.015, GR, { b: 0.007, k: 3 });
+    K.plate([[0.15, 0.046, 0.006], [0.43, 0.052, 0.012], [0.43, 0.098, 0.01], [0.15, 0.096, 0.004]], 0.0215, GW, { b: 0.013, k: 4 }); if (hi) for (let k = 0; k < 6; k++) both(0.0212, 0.082, 0.2 + k * 0.036, 0.0014, 0.006, 0.02, GG);
+    rod(0, y, 0.43, 0.68, 0.0092, GS); rod(0, 0.1, 0.43, 0.52, 0.0068, GB); rod(0, y, 0.505, 0.535, 0.0135, GB); K.plate([[0.51, y], [0.53, y], [0.525, 0.125, 0.003], [0.515, 0.125, 0.003]], 0.004, GB, { b: 0.001 }); rod(0, y, 0.655, 0.72, [[0.009, 0], [0.0128, 0.002], [0.0128, 0.062], [0.011, 0.065], [0.006, 0.065]], GB); K.bore(y, 0.719, 0.0062); if (hi) for (let k = 0; k < 4; k++) both(0.0122, y, 0.67 + k * 0.012, 0.0024, 0.008, 0.005, GG);
+    K.plate([[0.064, 0.037], [0.128, 0.037], [0.134, -0.075, 0.004], [0.072, -0.083, 0.004]], 0.0125, GB, { b: 0.0025 }); if (hi) for (let k = 0; k < 3; k++) both(0.0126, -0.014, 0.084 + k * 0.016, 0.001, 0.075, 0.004, GG);
+    K.rail(0.097, -0.07, 0.15); K.scope(0.139, -0.085, 0.165, 0.0135); K.port(0.075, 0.055, 0.07, 0.017, 0.0168); K.bipod(0.048, 0.4, 0.2); if (hi) { K.pipe([[0.017, 0.08, 0.02], [0.032, 0.08, 0.02], [0.036, 0.078, 0.024]], 0.0045, GS); both(0.0172, 0.05, -0.015, 0.003, 0.006, 0.02, GS); }
+  } },
+  sniper: { muz: 0.85, fore: [0.27, 0.0], draw(G, K, hi) {
+    const { box, both, rod } = K, y = 0.082, O = GO;
+    // chassis stock with a thumb hole and cheek rest
+    K.plate([[-0.03, 0.062, 0.01], [0.42, 0.06, 0.006], [0.42, 0.034, 0.012], [0.14, 0.012, 0.03], [0.055, 0.016, 0.01], [0.018, 0.022, 0.01], [-0.03, 0.03, 0.01]], 0.021, O, { b: 0.009, k: 4 }); K.grip(0.044, O); K.trigger(0.02, 0.05, GB);
+    K.plate([[-0.02, 0.06, 0.006], [-0.1, 0.062, 0.02], [-0.33, 0.062, 0.006], [-0.336, -0.075, 0.008], [-0.255, -0.078, 0.02], [-0.225, -0.03, 0.03], [-0.13, 0.012, 0.03], [-0.02, 0.026, 0.006]], 0.0185, O, { b: 0.009, k: 4, n: 4 }); K.butt(-0.33, -0.075, 0.06, 0.0185); K.plate([[-0.12, 0.066], [-0.275, 0.066], [-0.27, 0.094, 0.012], [-0.13, 0.094, 0.012]], 0.0165, O, { b: 0.009, k: 3 }); if (hi) for (const z of [-0.155, -0.24]) rod(0, 0.05, z - 0.004, z + 0.004, 0.0045, GS);
+    rod(0, y, -0.04, 0.17, 0.0165, GB); rod(0, y, -0.1, -0.038, 0.0115, GS); K.port(0.088, 0.075, 0.075, 0.014, 0.0148); K.pipe([[0.012, 0.08, -0.022], [0.034, 0.07, -0.024], [0.054, 0.048, -0.03]], 0.0045, GH); dome(G, [0.056, 0.046, -0.0305], [0.7, -0.7, -0.1], 0.01, 0.012, GR, hi ? 16 : 6); dome(G, [0.056, 0.046, -0.0305], [-0.7, 0.7, 0.1], 0.01, 0.006, GR, hi ? 16 : 6);
+    rod(0, y, 0.165, 0.79, [[0.0165, 0], [0.0155, 0.03], [0.012, 0.12], [0.0105, 0.625]], GS, hi ? 20 : 8); if (hi) for (let a = 0; a < 6; a++) { const t = a / 6 * TAU; K.pipe([[Math.cos(t) * 0.0118, y + Math.sin(t) * 0.0118, 0.33], [Math.cos(t) * 0.0112, y + Math.sin(t) * 0.0112, 0.7]], 0.0021, GG); }
+    K.plate([[0.785, y - 0.012, 0.003], [0.85, y - 0.012, 0.004], [0.85, y + 0.012, 0.004], [0.785, y + 0.012, 0.003]], 0.0165, GB, { b: 0.003 }); K.bore(y, 0.85, 0.0065); for (let k = 0; k < 3; k++) both(0.0162, y, 0.8 + k * 0.016, 0.0014, 0.014, 0.008, GG);
+    K.plate([[0.082, 0.014], [0.15, 0.014], [0.15, -0.045, 0.004], [0.084, -0.05, 0.004]], 0.0125, GB, { b: 0.0025 }); K.rail(0.0985, -0.03, 0.15); K.scope(0.146, -0.11, 0.24, 0.0165); K.bipod(0.032, 0.36, 0.24, 0.16);
+  } },
+  lmg: { muz: 0.7, fore: [0.27, 0.0], draw(G, K, hi) {
+    const { box, both, rod } = K, y = 0.082;
+    K.plate([[-0.13, 0.038, 0.01], [0.24, 0.03, 0.006], [0.24, 0.1, 0.006], [-0.13, 0.1, 0.012]], 0.0215, GB, { b: 0.004, k: 2 }); K.plate([[-0.05, 0.1], [0.17, 0.1], [0.165, 0.124, 0.01], [-0.03, 0.122, 0.014]], 0.0235, GB, { b: 0.005, k: 2 }); K.grip(0.042); K.trigger(0.038, 0.046, GB); K.rail(0.122, 0.0, 0.15);
+    K.plate([[-0.13, 0.098, 0.006], [-0.33, 0.092, 0.006], [-0.336, -0.05, 0.008], [-0.3, -0.05, 0.02], [-0.26, 0.01, 0.03], [-0.13, 0.036, 0.008]], 0.019, GP, { b: 0.008, k: 3 }); K.butt(-0.329, -0.05, 0.091, 0.019);
+    // perforated jacket, barrel, gas tube, foregrip
+    rod(0, y, 0.238, 0.47, 0.0235, GB, hi ? 24 : 8); if (hi) for (let k = 0; k < 7; k++) for (let a = 0; a < 8; a++) { const t = (a + (k % 2) / 2) / 8 * TAU; dome(G, [Math.cos(t) * 0.0236, y + Math.sin(t) * 0.0236, 0.262 + k * 0.03], [Math.cos(t), Math.sin(t), 0], 0.0066, 0.0002, GG, 10); }
+    rod(0, y, 0.46, 0.645, 0.0118, GS); rod(0, y, 0.64, 0.7, [[0.01, 0], [0.0135, 0.004], [0.0165, 0.056], [0.0165, 0.06], [0.0135, 0.06], [0.008, 0.045]], GB); K.bore(y, 0.688, 0.0068); rod(0, 0.044, 0.238, 0.5, 0.009, GB); K.plate([[0.49, 0.036], [0.515, 0.036], [0.515, 0.096], [0.508, 0.13, 0.002], [0.498, 0.13, 0.002], [0.49, 0.096]], 0.006, GB, { b: 0.0015 });
+    K.plate([[0.225, 0.046, 0.004], [0.35, 0.046, 0.006], [0.345, 0.008, 0.012], [0.23, 0.008, 0.012]], 0.0235, GP, { b: 0.009, k: 3 }); K.bipod(0.032, 0.47, 0.23, 0.12);
+    // carry handle, ammunition box and belt
+    K.pipe([[0.02, 0.124, 0.21], [0.03, 0.165, 0.2], [0.03, 0.172, 0.13], [0.03, 0.172, 0.09]], 0.0065, GP); K.plate([[0.055, 0.026, 0.006], [0.175, 0.026, 0.006], [0.175, -0.105, 0.012], [0.055, -0.105, 0.012]], 0.048, GO, { x: -0.022, b: 0.007, k: 2 }); if (hi) for (let k = 0; k < 3; k++) box(-0.0705, -0.015 - k * 0.025, 0.115, 0.002, 0.008, 0.09, tint(3, 0x33372a));
+    for (let k = 0; k < (hi ? 11 : 4); k++) { const t = k / (hi ? 10 : 3), p = [-0.03 - 0.03 * Math.sin(t * Math.PI * 0.9), 0.03 + t * 0.075, 0]; rod(p[0], p[1], 0.075, 0.118, 0.0056, GBR, hi ? 10 : 5); rod(p[0], p[1], 0.118, 0.135, [[0.0036, 0], [0.003, 0.008], [0.0003, 0.017]], tint(2, 0x9a5a36), hi ? 8 : 5); }
+    if (hi) { K.pipe([[0.022, 0.07, 0.0], [0.042, 0.07, 0.0]], 0.005, GS); for (let k = 0; k < 5; k++) both(0.0217, 0.066, -0.11 + k * 0.012, 0.0012, 0.03, 0.005, GG); }
+  } },
+  minigun: { muz: 0.76, fore: [0.27, 0.052], draw(G, K, hi) {
+    const { box, rod } = K, y = 0.165;
+    K.grip(0.06); K.plate([[-0.12, 0.052, 0.01], [0.1, 0.052, 0.008], [0.1, 0.1], [-0.12, 0.1]], 0.02, GB, { b: 0.004 }); K.trigger(0.054, 0.044, GB);
+    rod(0, y, -0.13, 0.19, [[0.0003, 0], [0.045, 0], [0.06, 0.012], [0.062, 0.05], [0.062, 0.17], [0.07, 0.175], [0.07, 0.2], [0.062, 0.205], [0.06, 0.29], [0.045, 0.32], [0.0003, 0.32]], GB, hi ? 30 : 10); rod(-0.055, y + 0.06, -0.1, 0.05, [[0.0003, 0], [0.028, 0], [0.032, 0.006], [0.032, 0.13], [0.026, 0.15], [0.0003, 0.15]], GS, hi ? 20 : 7);
+    if (hi) for (let a = 0; a < 12; a++) { const t = a / 12 * TAU; dome(G, [Math.cos(t) * 0.066, y + Math.sin(t) * 0.066, 0.0702], [0, 0, 1], 0.004, 0.003, GH, 6); }
+    for (let a = 0; a < 6; a++) { const t = a / 6 * TAU, px = Math.cos(t) * 0.033, py = y + Math.sin(t) * 0.033; rod(px, py, 0.18, 0.76, 0.0092, GS, hi ? 12 : 5); K.bore(py, 0.76, 0.0058, px); }
+    for (const [z, r] of [[0.2, 0.05], [0.42, 0.048], [0.7, 0.048]]) rod(0, y, z, z + 0.022, r, GB, hi ? 30 : 10);
+    // front handle, drum and feed chute
+    K.pipe([[0, y - 0.045, 0.212], [0, 0.07, 0.215], [0, 0.058, 0.235], [0, 0.058, 0.31], [0, 0.07, 0.33], [0, y - 0.045, 0.43]], 0.0085, GP); K.pipe([[0, y + 0.055, -0.08], [0, y + 0.1, -0.06], [0, y + 0.105, 0.06], [0, y + 0.055, 0.1]], 0.0085, GP);
+    rod(-0.155, 0.07, -0.12, 0.08, [[0.0003, 0], [0.08, 0], [0.088, 0.008], [0.088, 0.03], [0.084, 0.034], [0.084, 0.166], [0.088, 0.17], [0.088, 0.192], [0.08, 0.2], [0.0003, 0.2]], GO, hi ? 32 : 10); if (hi) dome(G, [-0.155, 0.07, 0.08], [0, 0, 1], 0.03, 0.008, GB, 18);
+    const C0 = [[-0.155, 0.15, -0.03], [-0.15, 0.22, -0.02], [-0.105, 0.24, 0.01], [-0.055, 0.2, 0.03]]; if (hi) { const c = new THREE.CatmullRomCurve3(C0.map(p => new THREE.Vector3(...p))).getPoints(16); c.forEach((p, i) => { const q = c[Math.min(16, i + 1)], o = c[Math.max(0, i - 1)]; placed(G, along([p.x, p.y, p.z], [q.x - o.x, q.y - o.y, q.z - o.z]), () => G.box(-0.013, -0.0045, -0.032, 0.013, 0.0045, 0.032, i % 2 ? GS : GB, { bottom: true })); }); } else K.pipe(C0, 0.022, GS);
+  } },
+  rpg: { muz: 0.72, fore: [0.24, 0.024], draw(G, K, hi) {
+    const { box, rod } = K, y = 0.092, V = tint(3, 0x34341e), n = hi ? 28 : 9;
+    rod(0, y, -0.52, 0.37, [[0.04, 0], [0.043, 0.004], [0.036, 0.05], [0.0215, 0.12], [0.0215, 0.87], [0.0235, 0.872], [0.0235, 0.89], [0.019, 0.89], [0.019, 0.86]], GB, n); rod(0, y, -0.519, -0.5, [[0.036, 0], [0.028, 0.019], [0.0003, 0.019]], GG, n);
+    rod(0, y, -0.29, 0.06, [[0.0215, 0], [0.031, 0.006], [0.0325, 0.02], [0.0325, 0.33], [0.031, 0.344], [0.0215, 0.35]], GW, n); for (const z of [-0.27, 0.03]) rod(0, y, z, z + 0.012, 0.0335, GS, n);
+    K.grip(0.056); K.trigger(0.06, 0.046, GB); K.plate([[-0.03, 0.05, 0.004], [0.09, 0.05, 0.004], [0.085, 0.074], [-0.03, 0.074]], 0.0135, GB, { b: 0.003 }); K.plate([[0.215, 0.072], [0.262, 0.072], [0.256, 0.02, 0.012], [0.258, -0.03, 0.01], [0.226, -0.032, 0.01], [0.225, 0.02, 0.012]], 0.0145, GP, { b: 0.008, k: 3 });
+    // the rocket in the tube
+    rod(0, y, 0.365, 0.72, [[0.0185, 0], [0.0185, 0.07], [0.022, 0.085], [0.0425, 0.15], [0.0435, 0.165], [0.0425, 0.18], [0.036, 0.235], [0.018, 0.31], [0.014, 0.315], [0.013, 0.34], [0.006, 0.355], [0.0003, 0.355]], V, n); rod(0, y, 0.522, 0.534, 0.0442, tint(3, 0xb9962e), n); rod(0, y, 0.672, 0.7, 0.0152, GH, n);
+    // optical sight and iron sights
+    K.plate([[-0.005, 0.1, 0.006], [0.06, 0.1, 0.006], [0.06, 0.165, 0.01], [-0.005, 0.165, 0.01]], 0.017, GP, { x: -0.046, b: 0.004, k: 2 }); rod(-0.046, 0.142, -0.05, 0.0, [[0.012, 0], [0.018, 0.001], [0.018, 0.018], [0.0125, 0.024], [0.0125, 0.05]], GR, n); rod(-0.046, 0.142, 0.058, 0.084, [[0.014, 0], [0.0165, 0.004], [0.0165, 0.026], [0.0145, 0.026], [0.014, 0.02]], GB, n); dome(G, [-0.046, 0.142, 0.079], [0, 0, 1], 0.0142, 0.002, tint(2, 0x2c4a7c), 16); box(-0.03, 0.1, 0.028, 0.02, 0.012, 0.04, GB);
+    K.plate([[0.3, y], [0.312, y], [0.31, 0.15, 0.002], [0.302, 0.15, 0.002]], 0.0035, GB, { b: 0.001 }); K.plate([[0.09, y], [0.102, y], [0.1, 0.146, 0.002], [0.092, 0.146, 0.002]], 0.0075, GB, { b: 0.001 }); if (hi) K.pipe([[0.022, 0.08, 0.3], [0.05, -0.02, 0.18], [0.055, -0.06, -0.05], [0.04, 0.02, -0.3], [0.03, 0.08, -0.36]], 0.0045, GR);
+  } },
+  knife: { draw(G, K, hi) {
+    placed(G, new THREE.Matrix4().makeRotationX(0.62), () => { // held like a hammer: the blade leaves the fist on the thumb side
+      const prof = [[-0.012, 0.062], [0.011, 0.062], [0.0125, 0.12], [0.004, 0.158], [-0.0065, 0.172], [-0.0105, 0.13]];
+      plate(G, prof, 0.0016, GH, { b: 0.0008 }); if (hi) { plate(G, [[0.002, 0.066], [0.0112, 0.066], [0.0125, 0.12], [0.004, 0.156]], 0.00185, tint(2, 0xc9ced4), { b: 0.0016 }); plate(G, [[-0.007, 0.08, 0.002], [-0.0035, 0.08, 0.002], [-0.0045, 0.135, 0.002], [-0.007, 0.135, 0.002]], 0.0019, GS, { b: 0.0003 }); }
+      plate(G, [[-0.014, 0.064, 0.003], [0.013, 0.064, 0.003], [0.0115, 0.0, 0.02], [0.013, -0.058, 0.008], [-0.012, -0.06, 0.008], [-0.012, 0.0, 0.02]], 0.0085, GP, { b: 0.004, k: hi ? 3 : 1 }); plate(G, [[-0.0145, 0.066, 0.002], [0.0135, 0.066, 0.002], [0.0132, 0.052, 0.002], [-0.0142, 0.052, 0.002]], 0.0092, GS, { b: 0.0015 });
+      if (hi) for (const s of [1, -1]) { for (const y of [0.036, -0.04]) dome(G, [s * 0.0086, y, 0], [s, 0, 0], 0.0028, 0.0008, GH, 10); dome(G, [s * 0.0086, 0.018, 0.001], [s, 0, 0], 0.004, 0.0022, GH, 12); }
+    });
+  } },
+  bat: { draw(G, K, hi) {
+    placed(G, new THREE.Matrix4().makeRotationX(0.62), () => { G.lathe([[0.0003, -0.125], [0.02, -0.124], [0.0248, -0.116], [0.0238, -0.107], [0.0145, -0.097], [0.0125, -0.08], [0.0127, 0.12]], hi ? 22 : 8, GW); G.lathe([[0.0127, 0.1], [0.0135, 0.2], [0.018, 0.34], [0.0265, 0.47], [0.032, 0.58], [0.0332, 0.68], [0.031, 0.715], [0.023, 0.732], [0.0003, 0.738]], hi ? 26 : 9, new THREE.Color(0xa06c34));
+      const T = [[0.0128, -0.098]]; for (let k = 0; k < (hi ? 22 : 1); k++) T.push([0.0147, -0.094 + k * 0.0092], [0.0138, -0.087 + k * 0.0092]); T.push([0.0147, 0.112], [0.0126, 0.114]); G.lathe(T, hi ? 16 : 8, GR); if (hi) G.lathe([[0.0334, 0.6], [0.0338, 0.602], [0.0339, 0.638], [0.0336, 0.64]], 26, new THREE.Color(0x8e1f1a)); });
+  } },
+  grenade: { draw(G, K, hi) {
+    const n = hi ? 26 : 9; G.lathe(steps(0, Math.PI, hi ? 14 : 6).map(a => [Math.max(0.0003, Math.sin(a) * 0.033), -Math.cos(a) * 0.035]), n, tint(3, 0x2c301a)); G.lathe([[0.0333, -0.002], [0.0337, -0.001], [0.0337, 0.005], [0.0331, 0.006]], n, new THREE.Color(0xd0a51e));
+    G.lathe([[0.017, 0.029], [0.017, 0.037], [0.0125, 0.039], [0.0125, 0.052], [0.009, 0.056], [0.0003, 0.056]], hi ? 16 : 7, GS); plate(G, [[-0.012, 0.058, 0.002], [0.02, 0.058, 0.008], [0.04, 0.03, 0.02], [0.043, -0.012, 0.004], [0.039, -0.012, 0.002], [0.035, 0.026, 0.02], [0.017, 0.052, 0.008], [-0.012, 0.052, 0.002]], 0.007, GS, { b: 0.001 });
+    tube(G, steps(0, TAU, hi ? 18 : 7).map(a => [0.004 + Math.sin(a) * 0.012, 0.05 + Math.cos(a) * 0.012, -0.022]), 0.0013, hi ? 6 : 4, GH, { sub: 1, caps: false });
+  } },
+  // carried things are drawn as the hanging hand sees them: y down the arm, z the way the thumb points
+  phone: { hand: true, draw(G, K, hi) {
+    softbox(G, 0, -0.012, 0, 0.074, 0.152, 0.009, GLOSS, [0.011, 0.011, 0.0035], hi ? 4 : 1); softbox(G, 0, -0.012, 0.0026, 0.069, 0.146, 0.0045, new THREE.Color(0x24435f), [0.009, 0.009, 0.0008], hi ? 3 : 1);
+    if (!hi) return; const s = (x, y, w, h, c) => G.box(x - w / 2, y - h / 2, 0.0046, x + w / 2, y + h / 2, 0.0051, new THREE.Color(c)); for (let r = 0; r < 5; r++) s(r % 2 ? 0.008 : -0.008, 0.036 - r * 0.02, 0.04, 0.013, r % 2 ? 0x2f8fd8 : 0xd9dde2); s(0, 0.054, 0.058, 0.008, 0xf2f2f2); softbox(G, 0.018, 0.045, -0.0052, 0.028, 0.028, 0.003, GP, [0.006, 0.006, 0.001], 3); for (const [a, b] of [[0.012, 0.051], [0.024, 0.039]]) dome(G, [a, b, -0.0066], [0, 0, -1], 0.0055, 0.001, GLOSS, 14);
+  } },
+  brief: { hand: true, draw(G, K, hi) {
+    const L = tint(3, 0x4a2c1a), D = tint(3, 0x321c10), n = hi ? 3 : 1; softbox(G, 0, -0.205, 0, 0.085, 0.29, 0.42, L, [0.018, 0.022, 0.022], n); softbox(G, 0, -0.205, 0, 0.089, 0.012, 0.426, D, 0.004, 1);
+    tube(G, [[0, -0.062, -0.062], [0, -0.014, -0.058], [0, -0.001, -0.035], [0, -0.001, 0.035], [0, -0.014, 0.058], [0, -0.062, 0.062]], 0.0085, hi ? 10 : 5, D); for (const s of [1, -1]) { softbox(G, 0, -0.064, s * 0.062, 0.03, 0.012, 0.026, GBR, 0.003, 1); softbox(G, 0.0445, -0.075, s * 0.12, 0.006, 0.03, 0.036, GBR, 0.003, n); for (const [x, y] of [[1, -0.075], [1, -0.335], [-1, -0.075], [-1, -0.335]]) if (hi) softbox(G, x * 0.036, y, s * 0.198, 0.018, 0.034, 0.03, D, 0.008, 2); }
+  } },
+  sbag: { hand: true, draw(G, K, hi) {
+    const P0 = tint(3, 0xc9b48e), PR = tint(3, 0x8e2418), n = hi ? 8 : 3; // paper bag: flat bottom, slightly crumpled sides, two rope handles
+    sheet(G, steps(-0.145, 0.145, n).map(z => steps(0, 1, hi ? 6 : 2).map(t => [(0.055 + 0.006 * Math.sin(z * 31 + t * 5) * (1 - t)) * (1 - t * 0.1), -0.13 - 0.33 * t, z])), (i, j) => hi && j > 1 && j < 4 ? PR : P0, { c: [0, -0.3, 0], mirror: true });
+    for (const s of [1, -1]) { sheet(G, [0, 0.5, 1].map(u => steps(0, 1, 4).map(t => [lerp(-0.055, 0.055, u) * (1 - t * 0.1), -0.13 - 0.33 * t, s * (0.145 - (u === 0.5 ? 0.022 * (1 - t) : 0))])), P0, { c: [0, -0.3, 0] }); tube(G, [[s * 0.054, -0.14, -0.05], [s * 0.03, -0.05, -0.042], [s * 0.006, -0.002, -0.02], [s * 0.006, -0.002, 0.02], [s * 0.03, -0.05, 0.042], [s * 0.054, -0.14, 0.05]], 0.0028, 5, tint(3, 0x9a7446)); }
+    softbox(G, 0, -0.46, 0, 0.1, 0.006, 0.29, P0, 0.002, 1); G.box(-0.05, -0.155, -0.14, 0.05, -0.15, 0.14, tint(3, 0x8a8172)); softbox(G, 0.01, -0.135, 0.05, 0.07, 0.05, 0.12, tint(3, 0x9c4a52), 0.02, 2);
+  } }
+};
+// umbrella: curved handle, eight ribs, cloth that sags between them
+const umbrella = col => ({ hand: true, draw(G, K, hi) {
+  placed(G, new THREE.Matrix4().makeRotationY(0.16), () => placed(G, new THREE.Matrix4().makeRotationX(Math.PI / 2), () => { // the shaft runs through the fist, up and a little over the head
+    tube(G, [[0, 0.84, 0], [0, -0.06, 0]], 0.0052, 7, GS); tube(G, [[0, 0.06, 0], [0, -0.07, 0], [0, -0.115, 0.012], [0, -0.13, 0.036], [0, -0.115, 0.06], [0, -0.095, 0.064]], 0.0115, hi ? 10 : 5, GW);
+    const R = 0.56, n = hi ? 6 : 2, m = hi ? 9 : 5, C0 = tint(3, col), ring = hi ? 32 : 8, at = (a, t, d = 0) => { const s = Math.abs(Math.sin(a * 4)), q = R * t * (1 - 0.11 * s * t); return [Math.cos(a) * q, 0.83 - 0.2 * t * t - 0.022 * s * Math.sin(t * Math.PI) + d, Math.sin(a) * q]; };
+    for (const f of [0, 1]) sheet(G, steps(0, TAU, ring).map(a => steps(0.004, 1, m).map(t => at(a, t, -f * 0.002))), f ? tint(3, new THREE.Color(col).multiplyScalar(0.6).getHex()) : C0, { c: [0, 0.2, 0], flip: !!f });
+    if (hi) for (let k = 0; k < 8; k++) { const a = k / 8 * TAU; tube(G, steps(0.02, 1.02, 6).map(t => at(a, t, -0.006)), 0.0018, 4, GH, { sub: 1 }); const p = at(a, 0.5, -0.008); tube(G, [[0, 0.56, 0], p], 0.0018, 4, GH); } dome(G, [0, 0.83, 0], [0, 1, 0], 0.009, 0.05, GS, 8);
+  }));
+} });
+[0x141517, 0x8c1614, 0x1a3f86, 0xb07c14].forEach((c, i) => { GEAR['umb' + i] = umbrella(c); });
+function gearGeo(id, hi = true) {
+  return cgeo('gear' + id + hi, G => { const g = GEAR[id]; if (g.hand) { g.draw(G, null, hi); return; }
+    placed(G, new THREE.Matrix4().makeRotationX(Math.PI / 2), () => g.draw(G, gunKit(G, hi), hi)); // the arm points down its own -y
+    for (let i = 0; i < G.p.length; i += 3) { G.p[i] *= -1; G.n[i] *= -1; } for (let i = 0; i < G.idx.length; i += 3) [G.idx[i], G.idx[i + 1]] = [G.idx[i + 1], G.idx[i]]; }); // drawn with the right side at +x, a body has it at -x
+}
+// on show in a shop or a crate: level, side on, small things enlarged more
+function gearShow(id, s) {
+  const G = gearGeo(id), m = new THREE.Mesh(G, GEARMAT), t = new THREE.Group(), g = new THREE.Group(); G.computeBoundingBox(); const c = G.boundingBox.getCenter(new THREE.Vector3()), d = G.boundingBox.getSize(new THREE.Vector3());
+  m.position.copy(c).negate(); m.castShadow = true; t.add(m); t.rotation.x = -Math.PI / 2; t.scale.setScalar(s * Math.pow(Math.max(d.x, d.y, d.z), -0.6)); g.add(t); return g;
+}
+// ---------- jetski, helicopters and tank, built like the cars: a detailed and a light version, see-through glass and lamps ----------
+function craftGeo(key, make) {
+  key = 'craft' + key; if (carGeos[key]) return carGeos[key];
+  const run = hi => { const B = { G: new Geo(), GL: new Geo(), LT: new Geo(), hi }; make(B); return B; }, A = run(true), Z = run(false);
+  return carGeos[key] = { hi: A.G.build(), lo: Z.G.build(), glass: A.GL.p.length ? A.GL.build() : null, lights: A.LT.build() };
+}
+function craftMesh(A, mat, M) {
+  const g = M.g = new THREE.Group(), on = o => { o.castShadow = o.receiveShadow = true; g.add(o); return o; }; g.rotation.order = 'YXZ';
+  M.bm = on(new THREE.Mesh(A.hi, mat)); M.lm = new THREE.Mesh(A.lights, LIGHTMAT); g.add(M.lm);
+  if (A.glass) { M.glass = new THREE.Mesh(A.glass, GLASSMAT); M.glass.renderOrder = 1; g.add(M.glass); }
+  return Object.assign(M, { sirens: null, wheels: [], lod: [A.hi, A.lo] });
+}
+// cut [a, b] at every stop and wherever a gap is wider than `step`
+const cuts = (stops, step) => { const s = [...new Set(stops)].sort((a, b) => a - b), out = [s[0]]; for (let i = 1; i < s.length; i++) { const n = Math.max(1, Math.ceil((s[i] - s[i - 1]) / step - 1e-6)); for (let k = 1; k <= n; k++) out.push(lerp(s[i - 1], s[i], k / n)); } return out; };
+
+// ---------- jetski: a three-seat runabout with a deep V hull
+function skiMake(B) {
+  const { G, GL, LT, hi } = B, K = truckKit(B), { sb, two, pipe } = K, n = hi ? 3 : 1, VINYL = tint(3, 0x24272b);
+  const half = curve([[-1.42, 0.47], [-1.3, 0.53], [-0.9, 0.565], [0, 0.575], [0.5, 0.55], [0.95, 0.44], [1.25, 0.3], [1.45, 0.15], [1.55, 0.03]]), keel = curve([[-1.42, -0.26], [0.5, -0.28], [1, -0.2], [1.3, -0.04], [1.5, 0.2], [1.55, 0.27]]), rail = curve([[-1.42, 0.17], [-0.8, 0.2], [0.2, 0.25], [0.8, 0.31], [1.3, 0.34], [1.55, 0.33]]);
+  const hull = z => { const w = half(z), k = keel(z), r = rail(z); return [[0, k, z], [w * 0.45, lerp(k, r, 0.2), z], [w * 0.88, lerp(k, r, 0.44), z], [w * 0.985, lerp(k, r, 0.72), z], [w, r, z]]; };
+  shell(G, [-1.42, -1, -0.4, 0.3, 0.8, 1.15, 1.38, 1.5, 1.55].map(hull), (i, j) => j < 1.9 ? COACHWHITE : j > 2.6 && j < 3 ? GLOSS : PAINT, { nu: hi ? 4 : 1, nv: hi ? 5 : 1, c: [0, 0.2, 0] });
+  sheet(G, hull(-1.42).map(p => [p, [0, p[1], p[2]]]), COACHWHITE, { mirror: true, c: [0, 0, 0] });
+  const Z = steps(-1.42, 1.55, hi ? 30 : 8); tube(G, Z.map(z => [half(z) + 0.006, rail(z) + 0.008, z]), 0.024, hi ? 8 : 4, BLACK, { mirror: true, sub: 1 }); pipe([[0.47, 0.178, -1.42], [0, 0.178, -1.425]], 0.024, BLACK, { mirror: true });
+  if (hi) for (const s of [1, -1]) for (const q of [0.3, 0.62]) tube(G, steps(-1.38, 0.9, 12).map(z => { const w = half(z), k = keel(z), r = rail(z); return [s * w * q, lerp(k, r, q * 0.45) - 0.004, z]; }), 0.011, 4, COACHWHITE, { sub: 1 }); // lifting strakes
+  // footwells either side of the seat
+  const strip = (za, zb, f0, f1, col) => sheet(G, steps(za, zb, hi ? 12 : 3).map(z => [[...f0(z), z], [...f1(z), z]]), col, { mirror: true, flip: true }), a = -1.16, b = 0.4;
+  strip(a, b, z => [half(z), rail(z) + 0.02], z => [half(z) - 0.08, rail(z) + 0.05], PAINT); strip(a, b, z => [half(z) - 0.08, rail(z) + 0.05], z => [half(z) - 0.12, 0.045], PLASTIC); strip(a, b, z => [half(z) - 0.12, 0.045], () => [0.19, 0.045], RUBBER); strip(a, b, () => [0.19, 0.045], () => [0.225, 0.44], PAINT);
+  if (hi) for (let z = -1.1; z < 0.34; z += 0.055) two((half(z) + 0.07) / 2, 0.05, z, half(z) - 0.36, 0.008, 0.02, BLACK, 0.003, 1);
+  strip(-1.42, a, z => [half(z), rail(z) + 0.02], z => [0, rail(z) + 0.035], PAINT); two(0.35, 0.125, a - 0.01, 0.26, 0.2, 0.04, PAINT, 0.012, 1); sb(0, 0.3, a + 0.02, 0.44, 0.3, 0.05, PLASTIC, 0.015); sb(0, 0.214, -1.29, 0.8, 0.016, 0.2, RUBBER, 0.006, 1); if (hi) for (let k = 0; k < 7; k++) sb(0, 0.224, -1.37 + k * 0.026, 0.76, 0.006, 0.01, BLACK, 0.002, 1);
+  // bow and bonnet
+  const top = curve([[0.3, 0.83], [0.5, 0.8], [0.8, 0.7], [1.1, 0.56], [1.35, 0.44], [1.55, 0.35]]), bow = z => { const w = half(z), r = rail(z) + 0.02, t = top(z); return [[0, t, z], [w * 0.34, t - 0.012, z], [w * 0.6, lerp(r, t, 0.74), z], [w * 0.8, lerp(r, t, 0.3), z], [w * 0.99, r, z]]; };
+  shell(G, [0.3, 0.5, 0.75, 1, 1.22, 1.4, 1.5, 1.548].map(bow), (i, j) => j < 0.9 ? (i > 0.7 && i < 3 && j < 0.55 ? GLOSS : PAINT) : j > 1.95 && j < 2.6 ? COACHWHITE : j > 2.6 && j < 2.8 ? GLOSS : PAINT, { nu: hi ? 5 : 1, nv: hi ? 5 : 1, c: [0, 0.1, 0.8] });
+  sheet(G, bow(0.3).map(p => [p, [Math.max(0.02, p[0] * 0.9), 0.045, 0.32]]), PLASTIC, { mirror: true, c: [0, 0.3, 1] }); if (hi) for (const s of [1, -1]) for (let k = 0; k < 4; k++) placed(G, along([s * 0.3, 0.575 - k * 0.022, 0.86 + k * 0.05], [s * 0.7, 0.65, 0.25]), () => softbox(G, 0, 0, 0, 0.1, 0.012, 0.022, GAP, 0.004, 1));
+  sb(0, 0.32, 1.535, 0.17, 0.06, 0.07, BLACK, 0.025, n);
+  for (const s of [1, -1]) { placed(G, along([s * 0.13, 0.452, 1.29], [s * 0.45, 0.8, 0.5]), () => softbox(G, 0, 0, 0, 0.13, 0.012, 0.07, GLOSS, 0.005, 1)); placed(LT, along([s * 0.13, 0.458, 1.293], [s * 0.45, 0.8, 0.5]), () => softbox(LT, 0, 0, 0, 0.1, 0.012, 0.03, LAMP_ON, 0.004, 1)); }
+  // seat: narrow at the knees, a step up for the passenger
+  const seat = [[0.22, 0.05, 0.76], [0.1, 0.115, 0.735], [-0.1, 0.165, 0.69], [-0.32, 0.19, 0.685], [-0.47, 0.187, 0.75], [-0.74, 0.18, 0.78], [-1.02, 0.165, 0.775], [-1.13, 0.12, 0.73]].map(([z, w, t]) => [[0, t, z], [w * 0.62, t - 0.004, z], [w, t - 0.045, z], [w * 1.1, t - 0.17, z], [0.205, 0.43, z]]);
+  shell(G, seat, (i, j) => j < 1.65 ? VINYL : j < 1.9 ? PAINT : BLACK, { nu: hi ? 5 : 1, nv: hi ? 5 : 1, c: [0, 0.3, -0.4] }); sheet(G, seat[7].map(p => [p, [0, p[1] - 0.02, p[2] - 0.02]]), BLACK, { mirror: true, c: [0, 0.5, 0] });
+  if (hi) for (const z of [-0.2, -0.28, -0.62, -0.72, -0.82]) { const t = z > -0.4 ? 0.688 : 0.774; tube(G, [[0.15, t - 0.02, z], [0.08, t, z], [0, t + 0.002, z]], 0.006, 5, BLACK, { mirror: true }); }
+  // console, bars, screen, mirrors
+  sb(0, 0.76, 0.33, 0.2, 0.22, 0.3, PLASTIC, 0.07, n); placed(G, new THREE.Matrix4().makeRotationX(-0.45).setPosition(0, 0.93, 0.36), () => { softbox(G, 0, 0, 0, 0.27, 0.075, 0.19, PLASTIC, 0.032, n); softbox(G, 0, 0.036, 0.0, 0.19, 0.012, 0.1, GLOSS, 0.005, 1); });
+  placed(LT, new THREE.Matrix4().makeRotationX(-0.45).setPosition(0, 0.93, 0.36), () => { softbox(LT, 0, 0.0425, 0, 0.16, 0.003, 0.075, new THREE.Color(0x0c2a38), 0.001, 1); if (hi) for (let k = 0; k < 6; k++) softbox(LT, -0.06 + k * 0.024, 0.0445, 0.012 - k * 0.002, 0.014, 0.002, 0.014 + k * 0.006, new THREE.Color(k < 4 ? 0x3fd0ff : 0xffa02e), 0.0008, 1); });
+  pipe([[0.4, 0.975, 0.23], [0.24, 0.975, 0.31], [0.1, 0.95, 0.37], [0, 0.945, 0.37]], 0.0135, GUNMETAL, { mirror: true }); pipe([[0.4, 0.975, 0.23], [0.27, 0.975, 0.295]], 0.021, RUBBER, { mirror: true }); if (hi) pipe([[0.24, 0.972, 0.335], [0.32, 0.972, 0.315], [0.38, 0.968, 0.275]], 0.006, STEEL, { mirror: true });
+  if (hi) sheet(GL, steps(-1, 1, 10).map(x => steps(0, 1, 4).map(t => [x * (0.27 - 0.05 * t), 0.79 + t * 0.2, 0.62 - x * x * 0.13 - t * 0.13])), GLOSS, { c: [0, 0.8, 0] });
+  for (const s of [1, -1]) { pipe([[s * 0.24, 0.72, 0.66], [s * 0.34, 0.8, 0.64], [s * 0.4, 0.83, 0.62]], 0.018, GLOSS); sb(s * 0.44, 0.84, 0.62, 0.17, 0.09, 0.07, GLOSS, 0.03, n); sb(s * 0.44, 0.84, 0.582, 0.14, 0.066, 0.008, CHROME, 0.003, 1); }
+  // stern: grab rail, step, lamps, jet nozzle
+  pipe([[0.15, 0.6, -1.08], [0.15, 0.62, -1.22], [0.08, 0.63, -1.27], [0, 0.63, -1.275]], 0.014, STEEL, { mirror: true }); pipe([[0.2, 0.05, -1.45], [0.2, -0.16, -1.5], [0, -0.17, -1.5]], 0.013, STEEL, { mirror: true }); pipe([[0.03, 0.12, -1.43], [0.03, 0.12, -1.48], [0, 0.12, -1.49]], 0.009, STEEL, { mirror: true });
+  placed(G, along([0, -0.1, -1.4], [0, 0, -1]), () => { G.lathe([[0.105, 0], [0.105, 0.06], [0.085, 0.1], [0.07, 0.2], [0.066, 0.205], [0.056, 0.2], [0.06, 0.06], [0.0005, 0.05]], hi ? 24 : 8, GUNMETAL); G.lathe([[0.112, 0.01], [0.118, 0.014], [0.118, 0.035], [0.112, 0.04]], hi ? 24 : 8, STEEL); }); sb(0, -0.245, -1.36, 0.42, 0.016, 0.28, GUNMETAL, 0.005, 1);
+  K.lamp(0.36, 0.125, -1.432, 0.1, 0.032, 0.02, TAIL_ON); if (hi) { two(0.36, 0.125, -1.424, 0.13, 0.055, 0.02, GLOSS, 0.008, 1); for (const s of [1, -1]) decal(G, (z, t, d) => { const w = half(z); return [w * (0.965 + 0.03 * t) + d, lerp(keel(z), rail(z), 0.55 + t * 0.3), z]; }, 'JX', -0.55, 0.3, 0.035, 0.18, COACHWHITE, s); }
+}
+const FONT = { A: '010101111101101', B: '110101110101110', C: '111100100100111', E: '111100110100111', G: '111100101101111', H: '101101111101101', I: '111010010010111', J: '001001001101111', K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '110101101101101', O: '111101101101111', P: '111101111100100', R: '110101110101101', S: '111100111001111', T: '111010010010010', U: '101101101101111', X: '101101010101101', Y: '101101010010010', 0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001011001111', 4: '101101111001001', 5: '111100111001111', 7: '111001010010010', '-': '000000111000000', ' ': '000000000000000' };
+// lettering that follows a surface at(z, t, off): z runs along the side, t up it; s: which side
+function decal(G, at, text, z0, t0, dz, dt, col, s) {
+  const W = text.length * 4 - 1;
+  for (let r = 0; r < 5; r++) { let run = -1; for (let k = 0; k <= W; k++) { const on = k < W && k % 4 < 3 && FONT[text[k >> 2]][r * 3 + k % 4] === '1'; if (on && run < 0) run = k; if (!on && run >= 0) { const e = [run, k].map(q => z0 - s * (q - W / 2) * dz), y = [t0 + (2.5 - r) * dt, t0 + (1.5 - r) * dt], P = e.map(z => y.map(t => { const p = at(z, t, 0.004); return [p[0] * s, p[1], p[2]]; })); sheet(G, P, col, { N: P.map(q => q.map(() => [s, 0, 0])) }); run = -1; } } }
+}
+function skiMesh(type, color) {
+  return craftMesh(craftGeo('ski', skiMake), carPaint(color), { roofY: 0.95, seatY: 0.72, fit: { lean: 0.34, hand: [0.335, 0.995, 0.255], foot: [0.33, 0.13, 0.12] } });
+}
+
+// ---------- helicopters: one light turbine airframe as a private, a police and an army machine
+// stations: [z, middle, half width, height above, depth below]; a runs from -90 (belly) over 0 (side) to 90 (roof)
+function loft(st, e = 0.84) {
+  const f = [1, 2, 3, 4].map(k => curve(st.map(s => [s[0], s[k]])));
+  return (z, a, d = 0) => { const q = a * Math.PI / 180, c = Math.cos(q), s = Math.sin(q); return [(f[1](z) + d) * Math.pow(Math.max(0, c), e), f[0](z) + Math.sign(s) * (f[s > 0 ? 2 : 3](z) + d) * Math.pow(Math.abs(s), e), z]; };
+}
+const HELI_OZ = 1.8; // the drawing is centred on the physics box
+const CABIN = loft([[4.47, 1.0, 0.03, 0.03, 0.03], [4.43, 1.02, 0.24, 0.24, 0.13], [4.32, 1.07, 0.45, 0.43, 0.26], [4.1, 1.14, 0.66, 0.63, 0.42], [3.7, 1.22, 0.87, 0.9, 0.56], [3.1, 1.3, 1.02, 1.13, 0.68], [2.4, 1.35, 1.09, 1.19, 0.76], [1.6, 1.38, 1.08, 1.17, 0.79], [0.9, 1.43, 0.98, 1.1, 0.76], [0.3, 1.56, 0.78, 0.9, 0.66], [-0.3, 1.73, 0.52, 0.6, 0.48], [-0.8, 1.86, 0.33, 0.37, 0.33], [-1.2, 1.92, 0.25, 0.26, 0.25], [-4.42, 2.06, 0.13, 0.14, 0.13]]);
+const COWL = loft([[2.82, 2.42, 0.04, 0.03, 0.05], [2.6, 2.46, 0.36, 0.16, 0.3], [2.1, 2.5, 0.5, 0.29, 0.4], [1.2, 2.5, 0.5, 0.31, 0.5], [0.5, 2.4, 0.42, 0.32, 0.5], [-0.1, 2.26, 0.28, 0.24, 0.4], [-0.62, 2.12, 0.06, 0.05, 0.1]]);
+function heliMake(kind) {
+  return B => {
+    const { G, GL, LT, hi } = B, K = truckKit(B), { sb, two, pipe } = K, mil = kind === 'mil', pol = kind === 'pol', n = hi ? 3 : 1, IN = tint(3, 0x34363a), LEATHER = mil ? tint(3, 0x34352a) : tint(3, 0x4a3a2c);
+    // windows: [rear, front, lower, upper]; the two halves of the windscreen meet at a post
+    const W = [[3.06, 4.45, -16, 86.5], [3.56, 4.08, -62, -33], [2.04, 2.92, -12, 50], [0.98, 1.88, -8, 46]], F = 0.028, D = 2.2, doors = [0.9, 1.96, 2.98];
+    const zs = cuts([4.47, 4.46, 4.43, 4.38, 4.32, 4.2, ...W.flatMap(([a, b]) => [a, b, a - F, b + F]), ...doors.flatMap(z => [z - 0.007, z + 0.007]), 0.3, -0.3, -0.8, -1.2, -1.9, -2.1, -4.42], hi ? 0.13 : 0.75), as = cuts([-90, ...W.flatMap(([, , a, b]) => [a, b, a - D, b + D]).filter(a => a < 90), -24, -18, -50, -49, 57, 58, 90], hi ? 7 : 30);
+    const HULL = mil ? tint(3, 0x2b2c1c) : pol ? new THREE.Color(0x101c36) : PAINT, LOW = mil ? tint(3, 0x26271a) : COACHWHITE;
+    const look = (i, j) => {
+      const z = (zs[i] + zs[i + 1]) / 2, a = (as[j] + as[j + 1]) / 2; for (const [z0, z1, a0, a1] of W) { if (z > z0 && z < z1 && a > a0 && a < a1) return 'glass'; if (z > z0 - F && z < z1 + F && a > a0 - D && a < a1 + D) return mil ? BLACK : GLOSS; }
+      if (hi && z > 0.88 && z < 3 && a > -50 && a < 58 && (doors.some(d => Math.abs(z - d) < 0.007) || a < -49 || a > 57)) return GAP;
+      if (pol) return (z > 0.9 && z < 2.98 && a > -50 && a < 58) || (z < -1.9 && z > -2.1) ? COACHWHITE : HULL;
+      return a < -24 ? LOW : a < -18 && !mil ? GLOSS : z < -1.9 && z > -2.1 && !mil ? LOW : HULL;
+    };
+    const grid = (d, f = 1) => zs.map(z => as.map(a => { const p = CABIN(z, a, d); return p; }));
+    // c only decides which way a surface looks, so the boom gets its own middle through the station heights
+    const skin = (T, d, col, flip) => sheet(T, grid(d), col, { mirror: true, N: grid(d).map((r, i) => r.map((p, j) => { const e = 0.01, q = CABIN(zs[i], Math.min(90, as[j] + 0.5), d), o = CABIN(zs[i], Math.max(-90, as[j] - 0.5), d), u = CABIN(Math.min(4.468, zs[i] + e), as[j], d), v = CABIN(Math.max(-4.42, zs[i] - e), as[j], d), m = vnorm(vcross(vsub(q, o), vsub(u, v))), s = (as[j] === 90 || as[j] === -90) ? vnorm([0, m[1], m[2]]) : m; const k = (s[0] * Math.cos(as[j] * Math.PI / 180) + s[1] * Math.sin(as[j] * Math.PI / 180) < 0) !== !!flip ? -1 : 1; return [s[0] * k, s[1] * k, s[2] * k]; })) });
+    skin(G, 0, (i, j) => { const c = look(i, j); return c === 'glass' ? hi ? null : SMOKED : c; }); dome(G, [0, 1.0, 4.462], [0, 0, 1], 0.036, 0.01, GLOSS, 10);
+    if (hi) { skin(GL, -0.01, (i, j) => look(i, j) === 'glass' ? GLOSS : null); skin(G, -0.045, (i, j) => zs[i] < 0.5 || look(i, j) === 'glass' ? null : IN, true); }
+    // cabin
+    if (hi) {
+      sb(0, 0.82, 2.2, 1.7, 0.05, 2.9, IN, 0.02, 1); for (const x of [0.42, -0.42]) { K.seat(x, 1.06, 2.42, LEATHER, 0.46); sb(x, 1.76, 2.2, 0.26, 0.2, 0.08, LEATHER, 0.035); pipe([[x, 0.85, 2.92], [x, 1.1, 2.9], [x, 1.32, 2.82]], 0.014, BLACK); } for (const x of [0.58, 0, -0.58]) K.seat(x, 1.06, 1.36, LEATHER, 0.52); sb(0, 1.5, 0.98, 1.7, 1.1, 0.04, IN, 0.015, 1);
+      sb(0, 1.12, 3.4, 0.36, 0.62, 0.34, BLACK, 0.05); placed(G, new THREE.Matrix4().makeRotationX(-0.25).setPosition(0, 1.5, 3.46), () => softbox(G, 0, 0, 0, 0.98, 0.3, 0.16, BLACK, 0.06, 3)); placed(LT, new THREE.Matrix4().makeRotationX(-0.25).setPosition(0, 1.5, 3.46), () => { for (const x of [-0.3, 0, 0.3]) { softbox(LT, x, 0.01, -0.082, 0.24, 0.19, 0.006, new THREE.Color(0x0b2233), 0.002, 1); LT.quad([x + 0.09, -0.02, -0.0865], [x - 0.09, -0.02, -0.0865], [x - 0.09, 0.03, -0.0865], [x + 0.09, 0.045, -0.0865], new THREE.Color(x ? 0x2f8f5a : 0x2f7fb8)); } });
+    }
+    // engine housing with intakes, exhausts and the mast
+    const cz = cuts([2.82, 2.78, 2.6, 2.1, 1.2, 0.5, -0.1, -0.5, -0.62], hi ? 0.14 : 0.8); sheet(G, cz.map(z => steps(-30, 90, hi ? 14 : 4).map(a => COWL(z, a))), (i, j) => hi && cz[i] < 1.0 && cz[i] > 0.96 ? GAP : HULL, { mirror: true, c: [0, 2.2, 1.2] });
+    for (const s of [1, -1]) {
+      placed(G, along([s * 0.45, 2.6, 2.05], [s * 0.93, 0.32, 0.12]), () => { softbox(G, 0, 0.012, 0, 0.26, 0.03, 0.5, BLACK, 0.012, n); if (hi) for (let k = 0; k < 7; k++) softbox(G, 0, 0.03, -0.2 + k * 0.066, 0.22, 0.012, 0.018, GUNMETAL, 0.004, 1); });
+      tube(G, [[s * 0.2, 2.42, 0.45], [s * 0.3, 2.6, 0.16], [s * 0.38, 2.68, -0.1]], t => 0.09 + t * 0.02, hi ? 18 : 6, TITAN, { caps: false }); placed(G, along([s * 0.365, 2.666, -0.06], [s * 0.3, 0.28, -0.9]), () => G.lathe([[0.108, 0], [0.0005, -0.01]].reverse(), hi ? 18 : 6, GAP));
+    }
+    placed(G, new THREE.Matrix4().makeTranslation(0, 0, 0.2 + HELI_OZ), () => G.lathe([[0.1, 2.74], [0.1, 2.8], [0.17, 2.81], [0.17, 2.85], [0.06, 2.86], [0.05, 2.98]], hi ? 24 : 7, STEEL));
+    // skids
+    pipe([[1.08, 0.36, 4.08], [1.08, 0.13, 3.86], [1.08, 0.05, 3.5], [1.08, 0.05, 1], [1.08, 0.05, 0.3], [1.08, 0.08, 0.12]], 0.045, mil ? HULL : GUNMETAL, { mirror: true }); for (const z of [2.95, 1.05]) pipe([[0, 0.6, z], [0.5, 0.56, z], [0.94, 0.3, z], [1.08, 0.06, z]], 0.042, mil ? HULL : GUNMETAL, { mirror: true });
+    two(1.0, 0.36, 2.45, 0.2, 0.03, 0.5, BLACK, 0.01, 1); pipe([[1.0, 0.36, 2.62], [0.78, 0.68, 2.62]], 0.014, BLACK, { mirror: true }); pipe([[1.0, 0.36, 2.28], [0.78, 0.68, 2.28]], 0.014, BLACK, { mirror: true });
+    // tail: fin, tailplane, guard, gearbox
+    const fin = { b: 0.03, k: hi ? 2 : 1, n: hi ? 5 : 1 }; plate(G, [[-3.62, 2.1, 0.1], [-4.2, 3.16, 0.1], [-4.56, 3.2, 0.08], [-4.52, 2.12, 0.1], [-4.8, 1.42, 0.08], [-4.52, 1.38, 0.08], [-4.05, 1.98, 0.1]], 0.05, HULL, fin); sb(0, 2.02, -3.24, 2.1, 0.045, 0.4, HULL, [0.02, 0.018, 0.08], n); two(1.05, 2.05, -3.28, 0.035, 0.46, 0.5, pol ? COACHWHITE : HULL, [0.012, 0.06, 0.1], n); pipe([[0, 1.45, -4.6], [0, 1.2, -4.72], [0, 1.16, -4.9]], 0.018, STEEL);
+    placed(G, along([0.02, 2.5, -5.9 + HELI_OZ], [1, 0, 0]), () => G.lathe([[0.11, 0], [0.1, 0.08], [0.05, 0.1], [0.035, 0.18]], hi ? 18 : 6, GUNMETAL));
+    // lamps: red on the left, green on the right, a beacon on the fin, a landing light
+    for (const [s, c] of [[1, 0xff2a2a], [-1, 0x2aff6a]]) softbox(LT, s * 1.085, 2.05, -3.2, 0.03, 0.05, 0.1, new THREE.Color(c), 0.012, 2); placed(LT, along([0, 3.19, -4.38], [0, 1, 0]), () => LT.lathe([[0.035, 0], [0.035, 0.04], [0.0005, 0.07]], 10, new THREE.Color(0xff3a2a))); placed(LT, along([0, 0.7, 3.72], [0, -0.5, 0.85]), () => LT.lathe([[0.075, 0.02], [0.05, 0.035], [0.0005, 0.04]], 14, LAMP_ON)); placed(G, along([0, 0.7, 3.72], [0, -0.5, 0.85]), () => G.lathe([[0.08, -0.08], [0.095, 0], [0.095, 0.022], [0.075, 0.022]], hi ? 18 : 6, GUNMETAL));
+    if (hi) { // handles, aerials, wipers, filler, pitot tubes, boom rivets
+      for (const s of [1, -1]) { for (const z of [2.12, 1.06]) { const p = CABIN(z, -20, 0.012); sb(s * p[0], p[1], z, 0.02, 0.03, 0.14, mil ? BLACK : CHROME, 0.008, 1); } pipe([[s * 0.28, 0.9, 4.28], [s * 0.3, 0.88, 4.44], [s * 0.3, 0.88, 4.62]], 0.01, STEEL); const P = [24, 45, 66].map(a => { const p = CABIN(4.02 - (a - 24) * 0.011, a, 0.016); return [s * p[0], p[1], p[2]]; }); pipe(P, 0.008, BLACK); }
+      plate(G, [[-0.6, 2.2], [-1.0, 2.2], [-1.0, 2.44, 0.03], [-0.86, 2.44, 0.05]], 0.008, BLACK, { b: 0.002 }); pipe([[0, 2.18, -1.9], [0, 2.7, -2.2]], 0.006, BLACK); plate(G, [[2.3, 0.62], [2.06, 0.62], [2.12, 0.42, 0.03], [2.22, 0.42, 0.03]], 0.008, BLACK, { b: 0.002 }); const f = CABIN(0.55, 4, 0.002); placed(G, along(f, [0.9, 0.1, -0.42]), () => G.lathe([[0.07, 0], [0.066, 0.008], [0.0005, 0.01]], 18, GUNMETAL));
+      for (let z = -1.3; z > -4.3; z -= 0.1) for (const a of [62, -38]) for (const s of [1, -1]) { const p = CABIN(z, a); dome(G, [s * p[0], p[1], z], [s * Math.cos(a / 57.3), Math.sin(a / 57.3), 0], 0.007, 0.004, HULL, 5); }
+    }
+    const text = pol ? 'POLICE' : mil ? 'ARMY' : 'H2-714'; for (const s of [1, -1]) decal(G, (z, t, d) => CABIN(z, t, d), text, -2.62, 10, 0.044, 15, mil ? tint(3, 0x15170f) : COACHWHITE, s);
+    if (pol) { // searchlight and camera ball
+      placed(G, along([0.62, 0.5, 3.35], [0, -0.35, 1]), () => G.lathe([[0.0005, -0.16], [0.09, -0.15], [0.13, -0.05], [0.14, 0.12], [0.125, 0.12]], hi ? 24 : 7, BLACK)); placed(LT, along([0.62, 0.5, 3.35], [0, -0.35, 1]), () => LT.lathe([[0.125, 0.112], [0.0005, 0.118]], 18, new THREE.Color(0xfff6dc))); pipe([[0.62, 0.55, 3.3], [0.55, 0.78, 3.25]], 0.03, BLACK);
+      placed(G, new THREE.Matrix4().makeTranslation(-0.3, 0.5, 3.62), () => { G.lathe(steps(0, Math.PI, hi ? 12 : 5).map(q => [Math.max(0.0005, Math.sin(q) * 0.16), -Math.cos(q) * 0.16]), hi ? 24 : 7, GLOSS); dome(G, [0.03, 0.02, 0.146], [0.1, 0, 1], 0.07, 0.02, tint(2, 0x35406a), 16); }); sb(-0.3, 0.69, 3.6, 0.2, 0.12, 0.24, BLACK, 0.03);
+    }
+    if (mil) { // stub wings with rocket pods, chin gun, matt boxes for the sensors
+      sb(0, 1.12, 1.45, 4.5, 0.09, 0.6, HULL, [0.03, 0.035, 0.12], n); two(1.72, 0.98, 1.45, 0.08, 0.2, 0.5, HULL, 0.02);
+      for (const s of [1, -1]) placed(G, along([s * 1.72, 0.76, 0.85], [0, 0, 1]), () => { G.lathe([[0.0005, 0], [0.13, 0.01], [0.18, 0.06], [0.18, 1.2], [0.165, 1.24], [0.0005, 1.235]], hi ? 26 : 8, tint(3, 0x24251a)); if (hi) for (let k = 0; k < 7; k++) { const a = k / 6 * TAU, r = k < 6 ? 0.105 : 0; dome(G, [Math.cos(a) * r, 1.238, Math.sin(a) * r], [0, 1, 0], 0.036, 0.003, GAP, 12); } });
+      placed(G, new THREE.Matrix4().makeTranslation(0, 0.5, 3.45), () => { G.lathe(steps(0, Math.PI, hi ? 10 : 4).map(q => [Math.max(0.0005, Math.sin(q) * 0.2), -Math.cos(q) * 0.15]), hi ? 22 : 7, GUNMETAL); for (let k = 0; k < 3; k++) { const a = k / 3 * TAU; tube(G, [[Math.cos(a) * 0.035, Math.sin(a) * 0.035 - 0.05, 0.1], [Math.cos(a) * 0.035, Math.sin(a) * 0.035 - 0.05, 0.95]], 0.016, hi ? 8 : 4, GUNMETAL); } }); sb(0, 1.02, 4.42, 0.26, 0.2, 0.2, BLACK, 0.06, n);
+    }
+  };
+}
+const rotorGeo = (R, blades, hi) => cgeo('rotor' + R + hi, G => { // four thin blades with a little twist and droop, on a hub with pitch links; or the two of a tail rotor
+  const main = R > 2, ch = main ? 0.29 : 0.17, nr = hi ? (main ? 14 : 6) : 3, BLADE = tint(3, 0x26282b), TIP = tint(3, 0xc9a227);
+  for (let b = 0; b < blades; b++) placed(G, new THREE.Matrix4().makeRotationY(b / blades * TAU), () => {
+    const r0 = main ? 0.62 : 0.14, S = steps(0, 1, nr), sec = [[-0.3, 0], [-0.22, 0.045], [0, 0.06], [0.35, 0.035], [0.7, 0.004], [0.7, -0.004], [0.35, -0.022], [0, -0.035], [-0.22, -0.03]];
+    const row = r => { const w = 0.16 * (1 - r / R), c = main && r < 0.95 ? lerp(0.45, 1, (r - r0) / 0.33) : r > R * 0.985 ? 0.72 : 1; return sec.map(([u, v]) => { const z = u * ch * c, y = v * ch * 1.6; return [r, y * Math.cos(w) - z * Math.sin(w) - (main ? 0.1 * (r / R) * (r / R) : 0), -(z * Math.cos(w) + y * Math.sin(w))]; }); };
+    const rs = [...S.map(t => lerp(r0, R * 0.94, t)), R * 0.985, R]; sheet(G, rs.map(row), (i, j) => i >= nr ? TIP : BLADE, { loop: true, c: [R * 0.6, main ? -0.03 : 0, 0] }); sheet(G, [row(R), row(R).map(() => [R, -(main ? 0.1 : 0), 0])], TIP, { loop: true });
+    if (main) { softbox(G, 0.42, 0, 0, 0.56, 0.055, 0.13, GUNMETAL, 0.02, hi ? 2 : 1); if (hi) { for (const x of [0.52, 0.62]) dome(G, [x, 0.028, 0], [0, 1, 0], 0.022, 0.018, STEEL, 10); tube(G, [[0.24, 0.0, 0.1], [0.15, -0.12, 0.08]], 0.011, 6, STEEL); tube(G, [[0.2, 0.01, -0.09], [0.5, 0.01, -0.09]], 0.018, 8, STEEL); } } else tube(G, [[0, 0, 0], [0.16, 0, 0]], 0.022, 6, STEEL);
+  });
+  G.lathe(main ? [[0.0005, 0.12], [0.06, 0.11], [0.09, 0.07], [0.15, 0.045], [0.16, -0.03], [0.09, -0.06], [0.0005, -0.065]].reverse() : [[0.0005, -0.05], [0.04, -0.04], [0.045, 0.04], [0.0005, 0.06]], hi ? 22 : 7, main ? GUNMETAL : STEEL);
+});
+const ROTOR_BLUR = new THREE.MeshBasicMaterial({ color: 0x1b1d20, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide }), blurGeos = {};
+// the airframe with turning rotors; the spinning ones get a faint disc
+function heliBuild(kind, color) {
+  const M = craftMesh(craftGeo('heli' + kind, heliMake(kind)), carPaint(color), { roofY: 2.9 }), spin = (R, blades) => { const o = new THREE.Group(), m = new THREE.Mesh(rotorGeo(R, blades, true), CARMAT), d = new THREE.Mesh(blurGeos[R] = blurGeos[R] || new THREE.RingGeometry(R * 0.12, R, 56).rotateX(-Math.PI / 2), ROTOR_BLUR); m.castShadow = true; d.visible = false; o.add(m, d); M.discs = [...(M.discs || []), d]; M.parts = [...(M.parts || []), [m, rotorGeo(R, blades, true), rotorGeo(R, blades, false)]]; return o; };
+  M.driver = new THREE.Mesh(driverGeo(0), CARMAT); M.driver.position.set(-0.42, 1.06, 2.42); M.driver.visible = false; M.g.add(M.driver);
+  M.rotor = spin(5.5, 4); M.rotor.position.set(0, 2.98, 0.2 + HELI_OZ); M.g.add(M.rotor);
+  M.trotor = new THREE.Group(); const t = spin(0.9, 2); t.rotation.z = -Math.PI / 2; M.trotor.add(t); M.trotor.position.set(0.22, 2.5, -5.9 + HELI_OZ); M.g.add(M.trotor);
+  M.extra = M.parts.map(p => p[0]); return M;
+}
+const heliVMesh = (type, color) => heliBuild('civ', color);
+// police and army machines hang from their middle and carry a searchlight beam
+function heliMesh(mil) {
+  const m = heliBuild(mil ? 'mil' : 'pol', 0xffffff), g = new THREE.Group(); g.rotation.order = 'YXZ'; m.g.position.set(0, -1.55, -0.2 - HELI_OZ); g.add(m.g); for (const d of m.discs) d.visible = true;
+  const beam = new THREE.Mesh(new THREE.ConeGeometry(7, 1, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff6d8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  m.at = g; scene.add(beam); scene.add(g); return { g, m, rotor: m.rotor, trotor: m.trotor, beam };
+}
+
+// ---------- the Bulwark: sloped hull, welded turret, seven road wheels a side and tracks that really run
+const TRACK = (() => { // the loop the track follows, seen from the side: the outline of the end wheels, idler and sprocket
+  const C0 = [[2.5, 0.4, 0.36], [3.2, 0.7, 0.34], [-3.2, 0.7, 0.34], [-2.5, 0.4, 0.36]], P = [];
+  for (let k = 0; k < 720; k++) { const a = k / 720 * TAU, u = Math.cos(a), v = Math.sin(a); let best = -9, q = null; for (const [z, y, r] of C0) { const h = z * u + y * v + r; if (h > best) { best = h; q = [z + u * r, y + v * r]; } } P.push(q); }
+  const S = [0]; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; S.push(S[i] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
+  const len = S[P.length], N = 96; return { N, len, at: s => { s = ((s % len) + len) % len; let lo = 0, hi = P.length; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= s) lo = m; else hi = m; } const a = P[lo], b = P[(lo + 1) % P.length], t = (s - S[lo]) / (S[lo + 1] - S[lo] || 1); return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), Math.atan2(b[1] - a[1], b[0] - a[0])]; } };
+})();
+const linkGeo = hi => cgeo('link' + hi, G => { // y points out of the loop
+  const p = TRACK.len / TRACK.N, T = tint(2, 0x3a3835), R = tint(3, 0x1a1917); if (!hi) { G.box(-0.29, -0.045, -p / 2, 0.29, 0.025, p / 2, R, { bottom: true }); return; }
+  G.box(-0.29, -0.03, -p * 0.42, 0.29, 0.0, p * 0.42, T, { bottom: true }); for (const s of [1, -1]) { softbox(G, s * 0.15, 0.012, 0, 0.24, 0.036, p * 0.72, R, 0.01, 1); G.box(s * 0.3 - 0.02, -0.035, -p * 0.52, s * 0.3 + 0.02, 0.005, p * 0.52, T, { bottom: true }); } G.box(-0.025, -0.1, -0.025, 0.025, -0.02, 0.025, T, { bottom: true });
+});
+const roadWheelGeo = hi => cgeo('roadwheel' + hi, G => placed(G, new THREE.Matrix4().makeRotationZ(-Math.PI / 2), () => { // two dishes side by side, rubber tyred
+  const D = tint(3, 0x3a402a), n = hi ? 32 : 10; for (const s of [1, -1]) { const y = s * 0.14, L = [[0.29, y - 0.075], [0.335, y - 0.07], [0.345, y - 0.05], [0.345, y + 0.05], [0.335, y + 0.07], [0.29, y + 0.075]]; G.lathe(L, n, RUBBER); }
+  for (const s of [1, -1]) placed(G, s > 0 ? new THREE.Matrix4() : new THREE.Matrix4().makeRotationX(Math.PI), () => { G.lathe([[0.292, 0.21], [0.27, 0.2], [0.245, 0.15], [0.14, 0.15], [0.12, 0.2], [0.1, 0.24], [0.06, 0.255], [0.0005, 0.255]], n, D); if (hi) for (let k = 0; k < 10; k++) { const a = k / 10 * TAU; dome(G, [Math.cos(a) * 0.19, 0.15, Math.sin(a) * 0.19], [0, 1, 0], 0.016, 0.014, STEEL, 6); } });
+}));
+function tankMake(col) {
+  col = new THREE.Color(col).multiply(new THREE.Color(0.8, 0.68, 0.6)).getHex(); // matt paint reads brighter and greener than gloss under the sky
+  const O = tint(3, col), Q = tint(3, new THREE.Color(col).multiplyScalar(0.84).getHex()), CANVAS = tint(3, 0x5a5038), GLASSY = tint(2, 0x1a2438);
+  return {
+    hull(B) {
+      const { G, LT, hi } = B, K = truckKit(B), { sb, two, pipe } = K, n = hi ? 2 : 1, P = (o, w, c = O, x = 0, b = 0.018) => plate(G, o, w, c, { x, b, k: n });
+      P([[3.02, 0.46], [3.64, 0.88, 0.03], [3.36, 1.05], [-3.45, 1.05], [-3.64, 0.9, 0.03], [-3.3, 0.46]], 1.08, Q); P([[3.44, 1.03], [1.95, 1.43, 0.05], [-3.58, 1.43, 0.03], [-3.74, 1.32, 0.02], [-3.68, 1.03]], 1.7);
+      // guards, mud flaps, skirts with bolts and grab loops
+      for (const s of [1, -1]) { placed(G, new THREE.Matrix4().makeRotationX(0.42).setPosition(s * 1.39, 0.98, 3.52), () => softbox(G, 0, 0, 0, 0.64, 0.025, 0.42, O, 0.008, 1)); sb(s * 1.39, 0.74, 3.7, 0.6, 0.34, 0.018, RUBBER, 0.006, 1); sb(s * 1.39, 0.82, -3.76, 0.6, 0.42, 0.018, RUBBER, 0.006, 1); }
+      for (let k = 0; k < 7; k++) { const z = 2.78 - k * 0.935, heavy = k < 2; two(heavy ? 1.75 : 1.735, 0.86, z, heavy ? 0.085 : 0.045, 0.5, 0.91, k % 2 ? O : Q, 0.012, n); if (hi) for (const s of [1, -1]) { for (const a of [-0.36, 0.36]) for (const y of [0.7, 1.02]) dome(G, [s * (heavy ? 1.792 : 1.757), y, z + a], [s, 0, 0], 0.02, 0.014, GUNMETAL, 6); pipe([[s * 1.76, 0.93, z - 0.12], [s * 1.815, 0.93, z - 0.1], [s * 1.815, 0.93, z + 0.1], [s * 1.76, 0.93, z + 0.12]], 0.009, Q); } }
+      // sloped front: armour blocks, driver's hatch with periscopes, spare links, tow hooks
+      const onSlope = (x, z, d, fn) => placed(G, new THREE.Matrix4().makeRotationX(Math.atan2(0.4, 1.49)).setPosition(x, 1.03 + (3.44 - z) * 0.4 / 1.49 + d, z), fn);
+      for (const x of [-1.38, -0.92, 0.92, 1.38]) for (const z of [2.18, 2.6, 3.02]) onSlope(x, z, 0.035, () => { softbox(G, 0, 0, 0, 0.42, 0.075, 0.38, z === 2.6 ? Q : O, 0.014, n); if (hi) for (const a of [-1, 1]) for (const c of [-1, 1]) dome(G, [a * 0.17, 0.037, c * 0.15], [0, 1, 0], 0.013, 0.01, GUNMETAL, 6); });
+      onSlope(0, 2.2, 0.02, () => { softbox(G, 0, 0, 0, 0.86, 0.06, 0.62, Q, 0.03, n); if (hi) { for (const x of [-0.24, 0, 0.24]) { softbox(G, x, 0.05, 0.36, 0.17, 0.08, 0.09, GUNMETAL, 0.012, 1); softbox(G, x, 0.055, 0.408, 0.14, 0.045, 0.008, GLASSY, 0.002, 1); } pipe([[-0.32, 0.04, -0.1], [-0.32, 0.09, -0.08], [-0.32, 0.09, 0.1], [-0.32, 0.04, 0.12]], 0.012, GUNMETAL); } });
+      if (hi) for (let k = 0; k < 5; k++) onSlope(-0.36 + k * 0.18, 2.98, 0.03, () => { G.box(-0.08, -0.03, -0.26, 0.08, 0.01, 0.26, tint(2, 0x3a3835), { bottom: true }); softbox(G, 0, 0.015, 0.13, 0.14, 0.03, 0.2, RUBBER, 0.008, 1); softbox(G, 0, 0.015, -0.13, 0.14, 0.03, 0.2, RUBBER, 0.008, 1); });
+      for (const s of [1, -1]) for (const z of [3.5, -3.68]) pipe([[s * 0.72, 0.8, z], [s * 0.72, 0.8, z + Math.sign(z) * 0.14], [s * 0.72, 0.68, z + Math.sign(z) * 0.15], [s * 0.72, 0.66, z]], 0.03, GUNMETAL);
+      // lamps in cages
+      for (const s of [1, -1]) { placed(G, along([s * 1.42, 1.2, 3.18], [0, 0, 1]), () => G.lathe([[0.0005, -0.12], [0.07, -0.1], [0.095, 0], [0.095, 0.05], [0.08, 0.05]], hi ? 20 : 7, GUNMETAL)); placed(LT, along([s * 1.42, 1.2, 3.18], [0, 0, 1]), () => LT.lathe([[0.082, 0.04], [0.05, 0.052], [0.0005, 0.056]], 16, LAMP_ON)); if (hi) for (const x of [-0.13, 0.13]) pipe([[s * 1.42 + x, 1.12, 3.06], [s * 1.42 + x, 1.24, 3.3], [s * 1.42 + x, 1.38, 3.16], [s * 1.42 + x, 1.3, 2.9]], 0.011, Q); }
+      K.lamp(1.42, 1.2, -3.75, 0.14, 0.08, 0.03, TAIL_ON); two(1.42, 1.2, -3.735, 0.2, 0.13, 0.03, GUNMETAL, 0.012, 1);
+      // engine deck: louvres, filler caps, exhaust grille, tow cable, tools, jerrycans
+      sb(0, 1.44, -2.72, 3.1, 0.03, 1.6, Q, 0.01, 1); for (const x of [0.78, -0.78]) { sb(x, 1.455, -2.72, 1.34, 0.02, 1.32, GAP, 0.005, 1); for (let k = 0; k < (hi ? 15 : 5); k++) placed(G, new THREE.Matrix4().makeRotationX(0.5).setPosition(x, 1.475, -3.32 + k * (hi ? 0.086 : 0.28)), () => softbox(G, 0, 0, 0, 1.3, 0.014, hi ? 0.06 : 0.2, GUNMETAL, 0.004, 1)); }
+      sb(0, 1.14, -3.72, 2.1, 0.32, 0.06, GAP, 0.01, 1); for (let k = 0; k < (hi ? 6 : 3); k++) sb(0, 1.02 + k * (hi ? 0.05 : 0.11), -3.755, 2.06, 0.022, 0.05, GUNMETAL, 0.006, 1); sb(0, 0.72, -3.74, 0.3, 0.2, 0.16, GUNMETAL, 0.03);
+      if (hi) {
+        for (const x of [1.45, -1.45]) placed(G, along([x, 1.43, -1.55], [0, 1, 0]), () => G.lathe([[0.1, 0], [0.1, 0.03], [0.09, 0.04], [0.0005, 0.042]], 18, Q)); pipe([[1.28, 1.47, 1.55], [1.5, 1.47, 1.2], [1.52, 1.47, 0], [1.5, 1.47, -1.2], [1.3, 1.47, -1.7]], 0.017, STEEL); pipe([[-1.52, 1.46, 1.3], [-1.52, 1.46, 0.1]], 0.016, tint(3, 0x6b4a2a)); sb(-1.52, 1.465, 1.42, 0.2, 0.02, 0.28, GUNMETAL, 0.008, 1);
+        for (const z of [-0.45, -0.2]) { sb(-1.5, 1.62, z, 0.34, 0.38, 0.17, Q, 0.03); pipe([[-1.6, 1.8, z], [-1.6, 1.86, z], [-1.4, 1.86, z], [-1.4, 1.8, z]], 0.012, Q); } pipe([[-1.5, 1.62, -0.58], [-1.68, 1.62, -0.56], [-1.68, 1.62, -0.08], [-1.5, 1.62, -0.06]], 0.01, BLACK);
+        for (const s of [1, -1]) tube(G, [[s * 1.69, 1.425, 1.95], [s * 1.69, 1.425, -3.56]], 0.012, 5, Q);
+      }
+      placed(G, new THREE.Matrix4().makeTranslation(0, 0, -0.3), () => G.lathe([[1.24, 1.42], [1.24, 1.5], [1.12, 1.53]], hi ? 40 : 12, Q)); // turret ring
+      for (const s of [1, -1]) K.star(1.762, 0.85, -0.96, 0.2, tint(3, 0xb9b8ac)); if (hi) for (const s of [1, -1]) decal(G, (z, t, d) => [1.758 + d, 0.85 + t, z], '07', 0.0, 0, 0.055, 0.055, tint(3, 0xb9b8ac), s);
+    },
+    turret(B) {
+      const { G, hi } = B, K = truckKit(B), { sb, pipe } = K, n = hi ? 2 : 1, ring = (h, y) => [...h.map(([x, z]) => [x, y, z]), ...h.slice().reverse().map(([x, z]) => [-x, y, z])];
+      // welded from flat plates: narrow foot, wide belt, sloped cheeks up to the roof
+      const R = [ring([[0.4, 1.3], [1.08, 0.55], [1.2, -0.85], [0.98, -1.7]], -0.02), ring([[0.46, 1.6], [1.32, 0.72], [1.43, -0.9], [1.14, -1.86]], 0.2), ring([[0.42, 1.24], [1.06, 0.52], [1.13, -0.88], [0.98, -1.74]], 0.76)];
+      for (let r = 0; r < 2; r++) for (let i = 0; i < 8; i++) { const j = (i + 1) % 8; G.quad(R[r][i], R[r][j], R[r + 1][j], R[r + 1][i], (i + r) % 2 ? O : O); }
+      const q = R[2].map(p => new THREE.Vector2(p[0], p[2])); for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(q, [])) { const u = R[2][a], v = R[2][b], w = R[2][c]; if ((v[2] - u[2]) * (w[0] - u[0]) - (v[0] - u[0]) * (w[2] - u[2]) > 0) G.tri(u, v, w, O); else G.tri(u, w, v, O); }
+      if (hi) { for (const L of [R[1], R[2]]) for (let i = 0; i < 8; i++) tube(G, [L[i], L[(i + 1) % 8]], 0.013, 6, Q); for (let i = 0; i < 8; i++) tube(G, [R[1][i], R[2][i]], 0.013, 6, Q); }
+      // bolt-on blocks over the cheeks and sides
+      for (const s of [1, -1]) {
+        for (let k = 0; k < 3; k++) placed(G, new THREE.Matrix4().makeRotationY(s * 0.77).setPosition(s * (0.55 + k * 0.29), 0.47, 1.4 - k * 0.3).multiply(new THREE.Matrix4().makeRotationX(-0.5)), () => { softbox(G, 0, 0, 0.02, 0.38, 0.48, 0.12, k % 2 ? O : Q, 0.02, n); if (hi) for (const a of [-0.13, 0.13]) for (const b of [-0.18, 0.18]) dome(G, [a, b, 0.08], [0, 0, 1], 0.014, 0.01, GUNMETAL, 6); });
+        for (let k = 0; k < 3; k++) placed(G, new THREE.Matrix4().makeRotationZ(-s * -0.48).setPosition(s * 1.3, 0.48, 0.28 - k * 0.42), () => softbox(G, 0, 0, 0, 0.07, 0.46, 0.38, k % 2 ? Q : O, 0.015, n));
+        for (let k = 0; k < 6; k++) placed(G, along([s * (1.3 + (k % 3) * 0.02), 0.3 + (k / 3 | 0) * 0.15, -1.02 - (k % 3) * 0.14], [s * 0.75, 0.42, 0.5]), () => { G.lathe([[0.045, 0], [0.048, 0.02], [0.048, 0.22], [0.036, 0.22], [0.034, 0.05]], hi ? 14 : 6, GUNMETAL); G.lathe([[0.036, 0.2], [0.0005, 0.205]], hi ? 12 : 5, GAP); });
+      }
+      // commander's cupola with vision blocks and a machine gun, second hatch, sights
+      placed(G, new THREE.Matrix4().makeTranslation(-0.52, 0.76, -0.42), () => { G.lathe([[0.42, 0], [0.42, 0.05], [0.37, 0.09], [0.36, 0.2], [0.33, 0.23], [0.0005, 0.25]], hi ? 32 : 10, Q); if (hi) for (let k = 0; k < 9; k++) placed(G, new THREE.Matrix4().makeRotationY(k / 9 * TAU).multiply(new THREE.Matrix4().makeTranslation(0, 0.14, 0.375)), () => { softbox(G, 0, 0, 0, 0.15, 0.1, 0.07, GUNMETAL, 0.012, 1); softbox(G, 0, 0.006, 0.034, 0.12, 0.05, 0.008, GLASSY, 0.002, 1); }); pipe([[-0.12, 0.24, -0.08], [-0.12, 0.31, -0.06], [0.12, 0.31, -0.06], [0.12, 0.24, -0.08]], 0.012, GUNMETAL); pipe([[0, 0.18, 0.34], [0, 0.42, 0.42]], 0.028, GUNMETAL); placed(G, new THREE.Matrix4().makeTranslation(0, 0.4, 0.4).scale(new THREE.Vector3(1.35, 1.35, 1.35)), () => GEAR.lmg.draw(G, gunKit(G, false), false)); });
+      placed(G, new THREE.Matrix4().makeTranslation(0.55, 0.76, -0.5), () => { G.lathe([[0.34, 0], [0.34, 0.04], [0.3, 0.07], [0.0005, 0.085]], hi ? 28 : 9, Q); pipe([[-0.1, 0.07, 0.12], [-0.1, 0.13, 0.12], [0.1, 0.13, 0.12], [0.1, 0.07, 0.12]], 0.011, GUNMETAL); });
+      sb(-0.6, 0.9, 0.36, 0.36, 0.3, 0.42, Q, 0.04, n); sb(-0.6, 0.92, 0.575, 0.26, 0.17, 0.02, GLASSY, 0.006, 1); placed(G, new THREE.Matrix4().makeTranslation(0.35, 0.76, 0.35), () => { G.lathe([[0.13, 0], [0.13, 0.12], [0.16, 0.14], [0.16, 0.36], [0.12, 0.4], [0.0005, 0.41]], hi ? 22 : 7, Q); softbox(G, 0, 0.25, 0.14, 0.18, 0.15, 0.06, GLASSY, 0.01, 1); });
+      // bustle rack with rolled canvas, bags and boxes; aerials
+      const rack = y => [[1.02, y, -1.75], [1.02, y, -2.42], [0, y, -2.46]]; for (const y of [0.16, 0.4, 0.62]) pipe(rack(y), 0.016, Q, { mirror: true, sub: 1 }); for (const x of [0.2, 0.6, 1.02]) pipe([[x, 0.62, -2.44], [x, 0.16, -2.44], [x, 0.16, -1.76]], 0.014, Q, { mirror: true, sub: 1 });
+      placed(G, along([-0.95, 0.68, -2.12], [1, 0, 0]), () => G.lathe([[0.0005, 0], [0.13, 0.01], [0.145, 0.05], [0.14, 0.5], [0.147, 1.0], [0.13, 1.17], [0.0005, 1.18]], hi ? 18 : 6, CANVAS)); if (hi) for (const x of [-0.7, 0.0]) placed(G, along([x, 0.68, -2.12], [1, 0, 0]), () => G.lathe([[0.149, 0], [0.152, 0.005], [0.152, 0.035], [0.149, 0.04]], 18, BLACK));
+      sb(0.62, 0.46, -2.12, 0.5, 0.5, 0.42, tint(3, 0x4a4a33), 0.09, n); sb(-0.55, 0.33, -2.1, 0.6, 0.28, 0.44, Q, 0.02, n); sb(0.06, 0.33, -2.12, 0.34, 0.3, 0.4, CANVAS, 0.1, n);
+      for (const x of [0.88, -0.88]) { pipe([[x, 0.76, -1.5], [x, 0.9, -1.5]], 0.03, BLACK); tube(G, [[x, 0.88, -1.5], [x, 1.7, -1.56], [x, 2.5, -1.75]], t => 0.011 - t * 0.007, 5, BLACK); }
+    },
+    gun(B) {
+      const { G, hi } = B, n = hi ? 30 : 10, sb = (...a) => softbox(G, ...a); sb(0, 0, -0.02, 0.86, 0.56, 0.5, O, 0.09, hi ? 3 : 1); sb(0, 0, 0.24, 0.52, 0.44, 0.22, Q, 0.1, hi ? 3 : 1); placed(G, along([0.33, 0.05, 0.22], [0, 0, 1]), () => G.lathe([[0.05, 0], [0.05, 0.05], [0.022, 0.055], [0.02, 0.2], [0.0005, 0.2]], hi ? 14 : 6, GUNMETAL));
+      placed(G, along([0, 0, 0], [0, 0, 1]), () => { G.lathe([[0.19, 0.3], [0.185, 0.44], [0.135, 0.5], [0.128, 1.4], [0.12, 1.86], [0.165, 1.92], [0.17, 1.98], [0.17, 2.5], [0.16, 2.56], [0.115, 2.62], [0.106, 3.4], [0.1, 4.18]], n, O); G.lathe([[0.1, 4.16], [0.125, 4.2], [0.13, 4.24], [0.13, 4.56], [0.122, 4.6], [0.066, 4.6], [0.064, 4.3]], n, GUNMETAL); G.lathe([[0.065, 4.32], [0.0005, 4.31]].reverse(), n, GAP); if (hi) for (const y of [0.95, 1.4, 2.95, 3.4, 3.85]) G.lathe([[0.112, y - 0.03], [0.134 - (y > 2 ? 0.012 : 0), y - 0.026], [0.134 - (y > 2 ? 0.012 : 0), y + 0.026], [0.112, y + 0.03]], n, Q); });
+      sb(0, 0.13, 4.36, 0.05, 0.04, 0.09, GUNMETAL, 0.01, 1);
+    }
+  };
+}
+const _tl = new THREE.Matrix4(), _tr = new THREE.Matrix4();
+function tankMesh(type, color) {
+  const T = tankMake(color), g3 = (k, fn) => craftGeo('tank' + k + color, fn), H = g3('hull', T.hull), U = g3('turret', T.turret), N = g3('gun', T.gun), M = craftMesh(H, CARMAT, { roofY: 2.6, wr: 0.345 }), g = M.g, part = (to, h, l) => { const o = new THREE.Mesh(h, CARMAT); o.castShadow = o.receiveShadow = true; to.add(o); M.parts.push([o, h, l]); M.extra.push(o); return o; };
+  M.parts = []; M.extra = []; M.turret = new THREE.Group(); M.turret.position.set(0, 1.52, -0.3); M.barrel = new THREE.Group(); M.barrel.position.set(0, 0.45, 1.5); M.turret.add(M.barrel); g.add(M.turret); part(M.turret, U.hi, U.lo); part(M.barrel, N.hi, N.lo);
+  M.beamG = new THREE.Group(); M.lm.add(M.beamG);
+  const many = (geo, n) => { const o = new THREE.InstancedMesh(geo(true), CARMAT, n); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; g.add(o); M.parts.push([o, geo(true), geo(false)]); M.extra.push(o); return o; }, links = many(linkGeo, TRACK.N * 2), wheels = many(roadWheelGeo, 18); let was = null;
+  // run the tracks to a distance; when the hull turns, one side runs ahead of the other
+  M.tracks = (d, h) => {
+    const key = d + h * 7; if (key === was) return; was = key;
+    [1, -1].forEach((s, a) => {
+      const run = d - s * h * 1.4; for (let i = 0; i < TRACK.N; i++) { const [z, y, q] = TRACK.at(i / TRACK.N * TRACK.len - run); links.setMatrixAt(a * TRACK.N + i, _tl.makeRotationX(Math.PI - q).setPosition(s * 1.41, y, z)); }
+      for (let k = 0; k < 9; k++) { const end = k > 6, z = end ? (k === 7 ? 3.2 : -3.2) : -2.5 + k * 2.5 / 3; wheels.setMatrixAt(a * 9 + k, _tl.makeRotationX(run / 0.345 + k).multiply(_tr.makeScale(1, end ? 0.86 : 1, end ? 0.86 : 1)).setPosition(s * 1.41, end ? 0.7 : 0.4, z)); }
+    });
+    links.instanceMatrix.needsUpdate = wheels.instanceMatrix.needsUpdate = true;
+  };
+  M.tracks(0, 0); return M;
 }
 // ---------- ragdolls: someone knocked down falls as a chain of linked points ----------
 // 15 points held at fixed distances, pushed by gravity, the ground, walls and cars (position-based dynamics).
@@ -5416,7 +5842,7 @@ vec3 bumpBy(vec3 p, vec3 n, float h){ vec3 dx = dFdx(p), dy = dFdy(p), r1 = cros
     if (o.tall) g.scale.setScalar(o.tall);
     m.free = () => { if (m.freed) return; m.freed = true; skel.dispose(); pool.push(mat); };
     m.grip = (l, r) => { m.curlL.rotation.z = l; m.tipL.rotation.z = l * 1.2; m.curlR.rotation.z = -r; m.tipR.rotation.z = -r * 1.2; }; // close the fingers: 0 flat, 1.4 a fist
-    m.palm = [hx - sx - 0.026, -0.352, 0.006]; g.userData.rig = true; m.grip(0.3, 0.3); return m;
+    m.palm = [sx + 0.026 - hx, -0.352, 0.006]; g.userData.rig = true; m.grip(0.3, 0.3); return m;
   }
   return { make, parts, geos };
 })();
@@ -5887,7 +6313,7 @@ function copShoot(p, d) {
   const t = player.vehicle || player, g = COP_GUN[p.weapon] || COP_GUN.pistol;
   const skill = p.soldier ? 0.12 : p.fed ? 0.08 : 0;
   const hit = Math.random() < clamp(0.48 + skill - d / 70, 0.1, 0.55) * (player.vehicle ? 1 : player.swim ? 0.5 : 1) * (Math.hypot(player.vx || 0, player.vz || 0) > 6 ? 0.7 : 1);
-  const gx = p.x + Math.sin(p.h) * 0.5, gz = p.z + Math.cos(p.h) * 0.5, gy = p.y + 1.35;
+  const [gx, gy, gz] = muzzleOf(p, p.weapon);
   const ex = t.x + (hit ? 0 : rand(-2, 2)), ez = t.z + (hit ? 0 : rand(-2, 2)), ey = (t.y || 0) + (hit ? 1.1 : rand(0.3, 2.5));
   tracer(gx, gy, gz, ex, ey, ez); FX.flash(gx, gy, gz); sfx.shot(p.x, p.z, 0.6, p.weapon);
   if (!hit) return;
@@ -5948,20 +6374,6 @@ function tryRoadblock() {
   return false;
 }
 // ---------- helicopters (police at 3 stars, a military one at 5): spotlights, gunners, and they can be shot down ----------
-function heliMesh(mil) {
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const G = new Geo(), dk = C(mil ? 0x3e4a2a : 0x1d2b4a), wt = C(mil ? 0x55603a : 0xf2f2f2), gl = C(0x23384f);
-  G.box(-1.2, -0.9, -2, 1.2, 1.1, 2.4, dk, { bottom: true }); G.box(-1.0, -0.2, 1.4, 1.0, 1.0, 3.0, gl, { bottom: true });
-  G.box(-1.22, -0.5, -2, 1.22, -0.1, 2.4, wt, { bottom: true }); G.box(-0.3, 0.1, -7.5, 0.3, 0.7, -2, dk, { bottom: true });
-  G.box(-0.1, 0.4, -7.8, 0.1, 2.0, -7, dk, { bottom: true }); G.box(-1.4, -1.5, -1.6, -1.25, -1.35, 2, C(0x333333), { bottom: true }); G.box(1.25, -1.5, -1.6, 1.4, -1.35, 2, C(0x333333), { bottom: true });
-  if (mil) { G.box(-2.2, -0.4, -0.2, 2.2, -0.25, 0.4, dk, { bottom: true }); G.box(-2.3, -0.7, -0.6, -1.9, -0.3, 1.0, C(0x2a2c24), { bottom: true }); G.box(1.9, -0.7, -0.6, 2.3, -0.3, 1.0, C(0x2a2c24), { bottom: true }); }
-  const b = new THREE.Mesh(G.build(), CARMAT); b.castShadow = true; g.add(b);
-  const rotor = new THREE.Mesh(BOX, TIRE); rotor.scale.set(11, 0.08, 0.35); rotor.position.y = 1.35; g.add(rotor);
-  const r2 = new THREE.Mesh(BOX, TIRE); r2.scale.set(0.35, 0.08, 11); rotor.add(r2); r2.scale.set(0.35 / 11, 1, 11 / 0.35);
-  const beam = new THREE.Mesh(new THREE.ConeGeometry(7, 1, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff6d8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-  scene.add(beam); scene.add(g);
-  return { g, b, rotor, beam };
-}
 function spawnHeli(mil) {
   const t = police.lkp || player, a = Math.random() * TAU;
   const hl = Object.assign(heliMesh(mil), { x: t.x + Math.sin(a) * 260, z: t.z + Math.cos(a) * 260, y: 80, h: 0, active: true, mil, hp: mil ? 1100 : 700, dead: false, orbit: Math.random() * TAU, sx: t.x, sz: t.z, gunCD: 3, vy: 0, spin: 0 });
@@ -5990,7 +6402,7 @@ function updateHelis(dt) {
       hl.vy -= 9 * dt; hl.y += hl.vy * dt; hl.h += hl.spin * dt; hl.x += Math.sin(hl.h) * 8 * dt; hl.z += Math.cos(hl.h) * 8 * dt;
       if (Math.random() < 0.9) FX.smoke(hl.x, hl.y + 0.5, hl.z, 1.4);
       if (Math.random() < 0.4) FX.fire(hl.x, hl.y, hl.z);
-      hl.g.position.set(hl.x, hl.y, hl.z); hl.g.rotation.set(0.3, hl.h, 0.25); hl.rotor.rotation.y += dt * 9;
+      hl.g.position.set(hl.x, hl.y, hl.z); hl.g.rotation.set(0.3, hl.h, 0.25); hl.rotor.rotation.y += dt * 9; hl.trotor.rotation.x += dt * 12;
       const gy = Math.max(floorAt(hl.x, hl.z, hl.y + 2), WATER_Y);
       if (hl.y <= gy + 1) { blast(hl.x, gy + 0.5, hl.z, 11, 1.2, hl.lastHitByPlayer ? 'player' : 'boom'); removeHeli(hl); }
       continue;
@@ -6010,7 +6422,7 @@ function updateHelis(dt) {
     const sw = know ? 0 : Math.sin(GAME.time * 0.7 + hl.orbit) * 22;
     hl.sx = lerp(hl.sx, (know ? t.x : hl.x + Math.cos(hl.h) * sw), dt * 2); hl.sz = lerp(hl.sz, (know ? t.z : hl.z - Math.sin(hl.h) * sw), dt * 2);
     hl.g.position.set(hl.x, hl.y, hl.z); hl.g.rotation.set(sp / 30 * 0.18, hl.h, 0);
-    hl.rotor.rotation.y += dt * 32;
+    hl.rotor.rotation.y += dt * 32; hl.trotor.rotation.x += dt * 45; lodVehicle(hl.m, true);
     const bx = hl.sx - hl.x, bz = hl.sz - hl.z, by = -hl.y, bl = Math.hypot(bx, by, bz);
     hl.beam.position.set((hl.x + hl.sx) / 2, hl.y / 2, (hl.z + hl.sz) / 2); hl.beam.scale.set(1, bl, 1);
     hl.beam.quaternion.setFromUnitVectors(_up3, _v3b.set(-bx / bl, -by / bl, -bz / bl));
@@ -6289,7 +6701,7 @@ function civCombat(p, dt) {
   return [-nz * s * 2, nx * s * 2];
 }
 function npcFire(p, foe, tx, ty, tz, d, g) {
-  const gx = p.x + Math.sin(p.h) * 0.5, gz = p.z + Math.cos(p.h) * 0.5, gy = p.y + 1.35;
+  const [gx, gy, gz] = muzzleOf(p, p.gun);
   const moving = !foe && Math.hypot(player.vx || 0, player.vz || 0) > 5;
   const hit = Math.random() < clamp(0.42 - d / 90, 0.08, 0.42) * (moving ? 0.6 : 1) * (!foe && player.swim ? 0.5 : 1);
   const ex = tx + (hit ? 0 : rand(-2, 2)), ez = tz + (hit ? 0 : rand(-2, 2)), ey = ty + (hit ? 1.1 : rand(0.3, 2.4));
@@ -7170,37 +7582,16 @@ const curWeapon = () => WEAPONS[player.weapon] || WEAPONS[0];
 const hasAmmo = w => w.melee || (player.ammo[w.id] || 0) > 0;
 const canUse = i => { const w = WEAPONS[i]; return !!w && player.owned.has(w.id) && hasAmmo(w); };
 const keyHint = i => TOUCH_UI ? 'tap SWAP' : `press <kbd>${i + 1}</kbd> or <kbd>Q</kbd>`;
-function weaponGeo(id) {
-  return cgeo('wp' + id, G => {
-    const k = (c, x0, y0, z0, x1, y1, z1) => { const i = G.uv.length; G.box(x0, y0, z0, x1, y1, z1, C(c), { bottom: true, soft: Math.min(x1 - x0, y1 - y0, z1 - z0) >= 0.05 ? 0.018 : 0 }); for (let q = i; q < G.uv.length; q += 2) G.uv[q] = 0.25; };
-    switch (id) {
-      case 'bat': k(0xc79a5b, -0.045, -1.5, -0.045, 0.045, -0.55, 0.045); k(0x222222, -0.05, -0.68, -0.05, 0.05, -0.56, 0.05); break;
-      case 'pistol': k(0x1c1c1c, -0.035, -0.92, -0.02, 0.035, -0.56, 0.08); k(0x333333, -0.03, -0.7, -0.16, 0.03, -0.6, -0.02); break;
-      case 'smg': k(0x2a2d33, -0.04, -1.02, -0.03, 0.04, -0.5, 0.09); k(0x1c1c1c, -0.03, -0.84, -0.26, 0.03, -0.74, -0.03); break;
-      case 'shotgun': k(0x2a2a2a, -0.04, -1.38, -0.01, 0.04, -0.52, 0.07); k(0x7a4a26, -0.05, -0.66, -0.06, 0.05, -0.3, 0.1); k(0x7a4a26, -0.05, -1.0, -0.06, 0.05, -0.84, 0.03); break;
-      case 'rifle': k(0x4b5320, -0.04, -1.45, -0.03, 0.04, -0.42, 0.08); k(0x1c1c1c, -0.03, -0.94, -0.24, 0.03, -0.84, -0.03); k(0x1c1c1c, -0.02, -1.0, 0.08, 0.02, -0.8, 0.14); break;
-      case 'grenade': k(0x3f5f2a, -0.075, -0.76, -0.075, 0.075, -0.58, 0.075); k(0xb0b0b0, -0.03, -0.6, -0.03, 0.03, -0.54, 0.03); break;
-      case 'phone': k(0x15151a, -0.034, -0.75, -0.014, 0.034, -0.6, 0.014); k(0x3a6ea5, -0.028, -0.74, 0.014, 0.028, -0.61, 0.017); break;
-      case 'umb0': case 'umb1': case 'umb2': case 'umb3': { const uc = [0x1b1b1b, 0xd63031, 0x2f7bff, 0xffd23f][+id[3]]; k(0x2a2a2a, -0.014, -1.5, -0.014, 0.014, -0.55, 0.014); k(uc, -0.56, -1.5, -0.56, 0.56, -1.43, 0.56); k(uc, -0.4, -1.58, -0.4, 0.4, -1.5, 0.4); k(uc, -0.18, -1.63, -0.18, 0.18, -1.58, 0.18); break; }
-      case 'brief': k(0x3b2314, -0.045, -0.98, -0.21, 0.045, -0.68, 0.21); k(0x1b1b1b, -0.02, -0.68, -0.06, 0.02, -0.6, 0.06); break;
-      case 'sbag': k(0xf2e6cc, -0.06, -0.98, -0.16, 0.06, -0.66, 0.16); k(0xc79a5b, -0.015, -0.66, -0.08, 0.015, -0.58, 0.08); break;
-      default: extraWeaponGeo(id, k);
-    }
-  });
-}
-// where each thing is gripped (point in its own shape), its size, and how far along it the other hand holds
-const HOLD = { bat: [-0.62, 0, 0.95], pistol: [-0.65, -0.08, 0.68, -0.66], smg: [-0.79, -0.13, 0.85, -0.98], shotgun: [-0.62, -0.02, 0.9, -0.92], rifle: [-0.89, -0.11, 0.85, -1.18], grenade: [-0.67, 0, 0.55], phone: [-0.68, 0, 1], brief: [-0.63, 0, 1], sbag: [-0.61, 0, 1],
-  knife: [-0.61, 0, 0.85], revolver: [-0.61, -0.09, 0.72, -0.62], dmr: [-0.92, -0.1, 0.8, -1.25], sniper: [-0.9, -0.08, 0.8, -1.2], lmg: [-0.88, -0.14, 0.85, -1.2], minigun: [-0.53, -0.2, 0.9, -0.95], rpg: [-0.86, -0.08, 0.95, -1.2] };
 function setCharWeapon(m, id) {
   if (!m) return;
-  if (!m.wmesh) { m.wmesh = new THREE.Mesh(BOX, CHARMAT); m.wmesh.castShadow = true; m.elbowR.add(m.wmesh); }
+  if (!m.wmesh) { const L = m.wmesh = new THREE.LOD(); for (const d of [0, 9]) { const o = new THREE.Mesh(BOX, GEARMAT); o.castShadow = true; o.receiveShadow = !d; L.addLevel(o, d); } m.elbowL.add(L); }
   const on = !!id && id !== 'fists';
   m.wmesh.visible = on;
   if (m.wid === (on ? id : null)) return;
   m.wid = on ? id : null; m.fore = null; if (!on) return;
-  const [y, z, k, fore] = HOLD[id] || [-0.62, 0, 1], [px, py, pz] = m.palm;
-  m.wmesh.geometry = weaponGeo(id); m.wmesh.scale.setScalar(k); m.wmesh.position.set(px, py - y * k, pz - z * k);
-  if (fore) m.fore = [px + 0.02, py + (fore - y) * k, pz + (TWO_HANDED[id] ? -z * k - 0.045 : -0.02)];
+  const [px, py, pz] = m.palm, f = GEAR[id].fore;
+  m.wmesh.children.forEach((o, i) => { o.geometry = gearGeo(id, !i); }); m.wmesh.position.set(px, py, pz);
+  if (f) m.fore = [0, -f[0], f[1] - 0.02];
 }
 function selectWeapon(i, quiet) {
   if (!canUse(i)) {
@@ -7254,8 +7645,7 @@ function melee(w) {
 function fireGun(w) {
   player.ammo[w.id]--; player.cd = w.cd; player.aimT = 0.45;
   camera.getWorldDirection(_dir);
-  const o = camera.position, fx = Math.sin(player.h), fz = Math.cos(player.h), rx = -fz, rz = fx;
-  const gx = player.x + fx * 0.85 + rx * 0.15, gy = player.y + 1.46, gz = player.z + fz * 0.85 + rz * 0.15;
+  const o = camera.position, [gx, gy, gz] = muzzleOf(player, w.id, clamp(cam.pitch * 0.9, -0.6, 0.9));
   const n = w.pellets || 1, assist = (TOUCH_UI || PAD.on) ? 0.12 : 0.04, sp = (w.scope && !player.aimHeld) ? w.hip : w.spread * (player.aimHeld ? 0.6 : 1) * (w.heavy && Math.hypot(player.vx, player.vz) > 1 ? 1.6 : 1);
   let hitAny = false;
   for (let k = 0; k < n; k++) {
@@ -7283,12 +7673,11 @@ function fireGun(w) {
 }
 // grenades & explosions
 const grenades = [], _qg = [];
-const GREN_MAT = new THREE.MeshLambertMaterial({ color: 0x3f5f2a });
 function throwGrenade(w) {
   player.ammo.grenade--; player.cd = w.cd; player.punchT = 0.3; player.h = cam.yaw;
   camera.getWorldDirection(_dir);
-  const fx = Math.sin(player.h), fz = Math.cos(player.h), m = new THREE.Mesh(BOX, GREN_MAT);
-  m.scale.set(0.16, 0.2, 0.16); m.castShadow = true; scene.add(m);
+  const fx = Math.sin(player.h), fz = Math.cos(player.h), m = new THREE.Mesh(gearGeo('grenade'), GEARMAT);
+  m.scale.setScalar(1.5); m.castShadow = true; scene.add(m);
   grenades.push({ x: player.x + fx * 0.6, y: player.y + 1.7, z: player.z + fz * 0.6, vx: _dir.x * 19 + player.vx * 0.5, vy: Math.max(_dir.y, -0.15) * 19 + 6.5, vz: _dir.z * 19 + player.vz * 0.5, t: 2.2, m });
   sfx.whoosh(); hud.weapon();
   if (!hasAmmo(w)) cycleWeapon(-1);
@@ -7351,9 +7740,7 @@ const WEAPON_SPOTS = [['bat', 1.5 * P - 7, 1.5 * P - 7], ['smg', 40, 695], ['sho
 const CRATE_AMMO = { bat: 0, pistol: 24, smg: 90, shotgun: 16, rifle: 60, grenade: 4 };
 function placeWeaponCrates() {
   for (const [id, x, z] of WEAPON_SPOTS) {
-    const g = new THREE.Group(), m = new THREE.Mesh(weaponGeo(id), CHARMAT);
-    m.position.y = id === 'grenade' ? 0.66 : 0.95; g.add(m);
-    const holder = new THREE.Group(); holder.add(g); g.rotation.z = id === 'grenade' ? 0 : Math.PI / 2; g.scale.setScalar(1.7);
+    const holder = new THREE.Group(); holder.add(gearShow(id, 1.3));
     const ring = new THREE.Mesh(RING, PKMAT.ring); ring.rotation.x = Math.PI / 2; ring.position.y = -0.7; ring.scale.setScalar(1.2); holder.add(ring);
     const y = heightAt(x, z) + 1;
     holder.position.set(x, y, z); scene.add(holder);
@@ -7580,17 +7967,6 @@ function selectSlot(k) {
   const at = list.indexOf(player.weapon);
   selectWeapon(list[(at + 1) % list.length], true);
 }
-function extraWeaponGeo(id, k) {
-  switch (id) {
-    case 'knife': k(0xd0d4d8, -0.012, -0.96, -0.02, 0.012, -0.66, 0.035); k(0x222222, -0.022, -0.68, -0.035, 0.022, -0.54, 0.045); break;
-    case 'revolver': k(0x8a8d92, -0.03, -1.0, 0.0, 0.03, -0.62, 0.06); k(0x6a6d72, -0.046, -0.73, -0.03, 0.046, -0.6, 0.085); k(0x5a3a22, -0.03, -0.66, -0.18, 0.03, -0.56, -0.02); break;
-    case 'dmr': k(0x2a2d33, -0.04, -1.62, -0.03, 0.04, -0.42, 0.08); k(0x1c1c1c, -0.03, -0.98, -0.22, 0.03, -0.86, -0.03); k(0x111111, -0.032, -0.98, 0.08, 0.032, -0.7, 0.15); k(0x5a4a32, -0.045, -0.5, -0.07, 0.045, -0.28, 0.08); break;
-    case 'sniper': k(0x3b3f2e, -0.034, -1.9, -0.02, 0.034, -0.4, 0.07); k(0x5a4a32, -0.046, -0.62, -0.09, 0.046, -0.26, 0.08); k(0x111111, -0.045, -1.12, 0.08, 0.045, -0.74, 0.18); k(0x1c1c1c, -0.025, -0.95, -0.2, 0.025, -0.86, -0.02); break;
-    case 'lmg': k(0x2a2d33, -0.05, -1.58, -0.04, 0.05, -0.42, 0.1); k(0x4b5320, -0.075, -0.98, -0.28, 0.075, -0.78, -0.04); k(0x1c1c1c, -0.02, -1.05, 0.1, 0.02, -0.92, 0.2); break;
-    case 'minigun': k(0x333333, -0.08, -1.52, -0.06, 0.08, -0.6, 0.1); k(0x555a60, -0.11, -0.78, -0.1, 0.11, -0.45, 0.14); k(0x4b5320, -0.1, -0.62, -0.34, 0.1, -0.45, -0.1); break;
-    case 'rpg': k(0x4b5320, -0.07, -1.42, -0.02, 0.07, -0.18, 0.12); k(0x6b7442, -0.1, -1.62, -0.05, 0.1, -1.4, 0.15); k(0x1c1c1c, -0.025, -0.92, -0.17, 0.025, -0.8, -0.02); break;
-  }
-}
 // rockets: aim where the crosshair points, then fly a smoking shell
 function fireRocket(w) {
   player.ammo[w.id]--; player.cd = w.cd; player.aimT = 0.6;
@@ -7683,7 +8059,7 @@ function placeShopMarkers() {
   for (const s of GUNSHOPS) {
     const g = new THREE.Group();
     const ring = new THREE.Mesh(RING, PKMAT.ring); ring.rotation.x = Math.PI / 2; ring.scale.setScalar(1.3); g.add(ring);
-    const icon = new THREE.Mesh(weaponGeo('pistol'), CHARMAT); icon.rotation.set(Math.PI / 2, 0, Math.PI / 2); icon.scale.setScalar(2.2); icon.position.y = 2.6;
+    const icon = gearShow('revolver', 1.5); icon.position.y = 2.6;
     const hold = new THREE.Group(); hold.add(icon); g.add(hold); g.userData.spin = hold;
     g.position.set(s.x, heightAt(s.x, s.z) + 0.08, s.z); scene.add(g); SHOP.marks.push(g);
   }
@@ -9487,7 +9863,8 @@ function updateGhosts(dt) {
       g.veh.g.position.set(g.x, g.y, g.z); g.veh.g.rotation.set(g.vpitch, g.h, g.vroll);
       for (const wh of g.veh.wheels) wh.w.rotation.x += g.vspin * dt / (g.veh.wr || 0.36);
       lodVehicle(g.veh, true); setFlames(g.veh, VT[g.vtype].bike ? 0.3 + Math.min(0.5, Math.abs(g.vspin) / 50) : Math.abs(g.vspin) > 18 ? 0.45 : 0, dt);
-      if (g.veh.rotor) { g.rot = (g.rot || 0) + dt * 30; g.veh.rotor.rotation.y = g.rot; }
+      if (g.veh.rotor) { g.rot = (g.rot || 0) + dt * 30; g.veh.rotor.rotation.y = g.rot; g.veh.trotor.rotation.x = g.rot * 1.4; for (const d of g.veh.discs) d.visible = true; }
+      if (g.veh.tracks) g.veh.tracks(g.run = (g.run || 0) + g.vspin * dt, g.h);
     } else if (g.m) {
       g.m.g.visible = true;
       g.aimT = Math.max(0, (g.aimT || 0) - dt);

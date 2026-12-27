@@ -178,7 +178,7 @@ function copShoot(p, d) {
   const t = player.vehicle || player, g = COP_GUN[p.weapon] || COP_GUN.pistol;
   const skill = p.soldier ? 0.12 : p.fed ? 0.08 : 0;
   const hit = Math.random() < clamp(0.48 + skill - d / 70, 0.1, 0.55) * (player.vehicle ? 1 : player.swim ? 0.5 : 1) * (Math.hypot(player.vx || 0, player.vz || 0) > 6 ? 0.7 : 1);
-  const gx = p.x + Math.sin(p.h) * 0.5, gz = p.z + Math.cos(p.h) * 0.5, gy = p.y + 1.35;
+  const [gx, gy, gz] = muzzleOf(p, p.weapon);
   const ex = t.x + (hit ? 0 : rand(-2, 2)), ez = t.z + (hit ? 0 : rand(-2, 2)), ey = (t.y || 0) + (hit ? 1.1 : rand(0.3, 2.5));
   tracer(gx, gy, gz, ex, ey, ez); FX.flash(gx, gy, gz); sfx.shot(p.x, p.z, 0.6, p.weapon);
   if (!hit) return;
@@ -239,20 +239,6 @@ function tryRoadblock() {
   return false;
 }
 // ---------- helicopters (police at 3 stars, a military one at 5): spotlights, gunners, and they can be shot down ----------
-function heliMesh(mil) {
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const G = new Geo(), dk = C(mil ? 0x3e4a2a : 0x1d2b4a), wt = C(mil ? 0x55603a : 0xf2f2f2), gl = C(0x23384f);
-  G.box(-1.2, -0.9, -2, 1.2, 1.1, 2.4, dk, { bottom: true }); G.box(-1.0, -0.2, 1.4, 1.0, 1.0, 3.0, gl, { bottom: true });
-  G.box(-1.22, -0.5, -2, 1.22, -0.1, 2.4, wt, { bottom: true }); G.box(-0.3, 0.1, -7.5, 0.3, 0.7, -2, dk, { bottom: true });
-  G.box(-0.1, 0.4, -7.8, 0.1, 2.0, -7, dk, { bottom: true }); G.box(-1.4, -1.5, -1.6, -1.25, -1.35, 2, C(0x333333), { bottom: true }); G.box(1.25, -1.5, -1.6, 1.4, -1.35, 2, C(0x333333), { bottom: true });
-  if (mil) { G.box(-2.2, -0.4, -0.2, 2.2, -0.25, 0.4, dk, { bottom: true }); G.box(-2.3, -0.7, -0.6, -1.9, -0.3, 1.0, C(0x2a2c24), { bottom: true }); G.box(1.9, -0.7, -0.6, 2.3, -0.3, 1.0, C(0x2a2c24), { bottom: true }); }
-  const b = new THREE.Mesh(G.build(), CARMAT); b.castShadow = true; g.add(b);
-  const rotor = new THREE.Mesh(BOX, TIRE); rotor.scale.set(11, 0.08, 0.35); rotor.position.y = 1.35; g.add(rotor);
-  const r2 = new THREE.Mesh(BOX, TIRE); r2.scale.set(0.35, 0.08, 11); rotor.add(r2); r2.scale.set(0.35 / 11, 1, 11 / 0.35);
-  const beam = new THREE.Mesh(new THREE.ConeGeometry(7, 1, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff6d8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-  scene.add(beam); scene.add(g);
-  return { g, b, rotor, beam };
-}
 function spawnHeli(mil) {
   const t = police.lkp || player, a = Math.random() * TAU;
   const hl = Object.assign(heliMesh(mil), { x: t.x + Math.sin(a) * 260, z: t.z + Math.cos(a) * 260, y: 80, h: 0, active: true, mil, hp: mil ? 1100 : 700, dead: false, orbit: Math.random() * TAU, sx: t.x, sz: t.z, gunCD: 3, vy: 0, spin: 0 });
@@ -281,7 +267,7 @@ function updateHelis(dt) {
       hl.vy -= 9 * dt; hl.y += hl.vy * dt; hl.h += hl.spin * dt; hl.x += Math.sin(hl.h) * 8 * dt; hl.z += Math.cos(hl.h) * 8 * dt;
       if (Math.random() < 0.9) FX.smoke(hl.x, hl.y + 0.5, hl.z, 1.4);
       if (Math.random() < 0.4) FX.fire(hl.x, hl.y, hl.z);
-      hl.g.position.set(hl.x, hl.y, hl.z); hl.g.rotation.set(0.3, hl.h, 0.25); hl.rotor.rotation.y += dt * 9;
+      hl.g.position.set(hl.x, hl.y, hl.z); hl.g.rotation.set(0.3, hl.h, 0.25); hl.rotor.rotation.y += dt * 9; hl.trotor.rotation.x += dt * 12;
       const gy = Math.max(floorAt(hl.x, hl.z, hl.y + 2), WATER_Y);
       if (hl.y <= gy + 1) { blast(hl.x, gy + 0.5, hl.z, 11, 1.2, hl.lastHitByPlayer ? 'player' : 'boom'); removeHeli(hl); }
       continue;
@@ -301,7 +287,7 @@ function updateHelis(dt) {
     const sw = know ? 0 : Math.sin(GAME.time * 0.7 + hl.orbit) * 22;
     hl.sx = lerp(hl.sx, (know ? t.x : hl.x + Math.cos(hl.h) * sw), dt * 2); hl.sz = lerp(hl.sz, (know ? t.z : hl.z - Math.sin(hl.h) * sw), dt * 2);
     hl.g.position.set(hl.x, hl.y, hl.z); hl.g.rotation.set(sp / 30 * 0.18, hl.h, 0);
-    hl.rotor.rotation.y += dt * 32;
+    hl.rotor.rotation.y += dt * 32; hl.trotor.rotation.x += dt * 45; lodVehicle(hl.m, true);
     const bx = hl.sx - hl.x, bz = hl.sz - hl.z, by = -hl.y, bl = Math.hypot(bx, by, bz);
     hl.beam.position.set((hl.x + hl.sx) / 2, hl.y / 2, (hl.z + hl.sz) / 2); hl.beam.scale.set(1, bl, 1);
     hl.beam.quaternion.setFromUnitVectors(_up3, _v3b.set(-bx / bl, -by / bl, -bz / bl));

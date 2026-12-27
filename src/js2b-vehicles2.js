@@ -8,33 +8,6 @@ Object.assign(VT, {
 });
 TRAFFIC_MIX.push('sportbike', 'dirtbike');
 for (const k in VT) VT[k].hp *= 5; // five times the original toughness
-function heliVMesh(type, color) {
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const OZ = 1.8; // centre the mesh on the physics box
-  const body = cgeo('hv' + color, G => {
-    const pc = C(color), wt = C(0xf4f4f4), gl = C(0x23384f), dk = C(0x2a2a2e);
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z + OZ - sz / 2, x + sx / 2, y + sy / 2, z + OZ + sz / 2, col, { bottom: true });
-    part(pc, 2.2, 1.8, 3.6, 0, 1.55, 0.3); part(gl, 2.0, 1.1, 1.0, 0, 1.78, 2.15); part(pc, 2.0, 0.6, 1.0, 0, 0.98, 2.15);
-    part(wt, 2.24, 0.25, 3.62, 0, 1.2, 0.3); part(gl, 2.25, 0.7, 1.4, 0, 1.85, 0.6);
-    part(pc, 0.5, 0.5, 4.6, 0, 1.9, -3.7); part(pc, 0.12, 1.4, 0.9, 0, 2.5, -5.8); part(pc, 1.6, 0.08, 0.6, 0, 2.0, -5.4);
-    part(dk, 0.9, 0.45, 1.2, 0, 2.62, 0.2);
-    part(dk, 0.1, 0.1, 4.0, -1.05, 0.05, 0.3); part(dk, 0.1, 0.1, 4.0, 1.05, 0.05, 0.3);
-    for (const x of [-0.95, 0.95]) for (const z of [1.3, -0.7]) part(dk, 0.08, 0.6, 0.08, x, 0.35, z);
-  });
-  const lights = cgeo('hvl', G => {
-    G.box(-1.16, 1.6, 0.6 + OZ, -1.12, 1.75, 0.9 + OZ, C(0xff2a2a), { bottom: true });
-    G.box(1.12, 1.6, 0.6 + OZ, 1.16, 1.75, 0.9 + OZ, C(0x2aff6a), { bottom: true });
-    G.box(-0.08, 2.0, -6.25 + OZ, 0.08, 2.15, -6.2 + OZ, C(0xffffff), { bottom: true });
-  });
-  const bm = new THREE.Mesh(body, CARMAT); bm.castShadow = true; bm.receiveShadow = true; g.add(bm);
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  const rotor = new THREE.Group(); rotor.position.set(0, 2.95, 0.2 + OZ); g.add(rotor);
-  for (const [sx, sz] of [[11, 0.32], [0.32, 11]]) { const b = new THREE.Mesh(BOX, TIRE); b.scale.set(sx, 0.06, sz); b.castShadow = true; rotor.add(b); }
-  const trotor = new THREE.Group(); trotor.position.set(0.2, 2.5, -5.9 + OZ); g.add(trotor);
-  const tb = new THREE.Mesh(BOX, TIRE); tb.scale.set(0.06, 1.8, 0.18); trotor.add(tb);
-  return { g, bm, lm, sirens: null, wheels: [], roofY: 2.9, rotor, trotor };
-}
-
 // riders on motorcycles
 // bend a two-part limb (a upper, b lower) so that its end reaches a point given in the bike's space; out: how far the joint splays sideways
 const _lx = new THREE.Vector3(), _ld = new THREE.Vector3(), _le = new THREE.Vector3(), _lz = new THREE.Vector3(), _lm = new THREE.Matrix4(), _ln = new THREE.Matrix4();
@@ -150,21 +123,6 @@ function endPara() { player.para = false; chute.visible = false; }
 function updateChute() { if (player.para) { chute.position.set(player.x, player.y, player.z); chute.rotation.set(0, player.h, 0); } }
 
 // jetskis: they only run on water and bounce off the shore, docks and seawalls
-function skiMesh(type, color) {
-  const g = new THREE.Group(); g.rotation.order = 'YXZ';
-  const body = cgeo('ski' + color, G => {
-    const pc = C(color), wt = C(0xf4f4f4), dk = C(0x222226);
-    const part = (col, sx, sy, sz, x, y, z) => G.box(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, col, { bottom: true });
-    part(wt, 1.1, 0.42, 2.3, 0, 0.0, -0.25); part(wt, 0.76, 0.34, 0.8, 0, 0.04, 1.2); part(wt, 0.4, 0.26, 0.4, 0, 0.08, 1.7);
-    part(pc, 1.12, 0.18, 2.2, 0, 0.3, -0.25); part(pc, 0.78, 0.18, 0.8, 0, 0.3, 1.2);
-    part(dk, 0.42, 0.22, 1.1, 0, 0.5, -0.45); part(pc, 0.58, 0.34, 0.5, 0, 0.54, 0.5); part(C(0x23384f), 0.5, 0.14, 0.06, 0, 0.74, 0.74);
-    part(dk, 0.72, 0.05, 0.05, 0, 0.84, 0.48);
-  });
-  const lights = cgeo('skil', G => { G.box(-0.12, 0.3, 1.5, 0.12, 0.38, 1.56, C(0xfff3c4), { bottom: true }); G.box(-0.1, 0.32, -1.42, 0.1, 0.4, -1.36, C(0xd4202a), { bottom: true }); });
-  const bm = new THREE.Mesh(body, CARMAT); bm.castShadow = true; g.add(bm);
-  const lm = new THREE.Mesh(lights, LIGHTMAT); g.add(lm);
-  return { g, bm, lm, sirens: null, wheels: [], roofY: 0.9, seatY: 0.68 };
-}
 function stepJetski(v, dt) {
   const t = v.t;
   let fx = Math.sin(v.h), fz = Math.cos(v.h);

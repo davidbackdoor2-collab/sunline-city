@@ -156,7 +156,8 @@ function updateGhosts(dt) {
       g.veh.g.position.set(g.x, g.y, g.z); g.veh.g.rotation.set(g.vpitch, g.h, g.vroll);
       for (const wh of g.veh.wheels) wh.w.rotation.x += g.vspin * dt / (g.veh.wr || 0.36);
       lodVehicle(g.veh, true); setFlames(g.veh, VT[g.vtype].bike ? 0.3 + Math.min(0.5, Math.abs(g.vspin) / 50) : Math.abs(g.vspin) > 18 ? 0.45 : 0, dt);
-      if (g.veh.rotor) { g.rot = (g.rot || 0) + dt * 30; g.veh.rotor.rotation.y = g.rot; }
+      if (g.veh.rotor) { g.rot = (g.rot || 0) + dt * 30; g.veh.rotor.rotation.y = g.rot; g.veh.trotor.rotation.x = g.rot * 1.4; for (const d of g.veh.discs) d.visible = true; }
+      if (g.veh.tracks) g.veh.tracks(g.run = (g.run || 0) + g.vspin * dt, g.h);
     } else if (g.m) {
       g.m.g.visible = true;
       g.aimT = Math.max(0, (g.aimT || 0) - dt);
