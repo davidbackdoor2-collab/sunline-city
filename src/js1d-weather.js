@@ -143,13 +143,4 @@ function applyWeatherLook() {
       FX.emit(x, y + 0.05, z, rand(-0.6, 0.6), rand(0.8, 1.6), rand(-0.6, 0.6), 0.22, 0.1, -0.01, 0.85, 0.88, 0.92);
     }
   }
-  // rain on the roof
-  if (AU.ctx) {
-    if (!AU.rain) {
-      const s = AU.ctx.createBufferSource(), f = AU.ctx.createBiquadFilter(), g = AU.ctx.createGain();
-      s.buffer = AU.noise; s.loop = true; f.type = 'bandpass'; f.frequency.value = 2400; f.Q.value = 0.4; g.gain.value = 0;
-      s.connect(f); f.connect(g); g.connect(AU.sfx); s.start(); AU.rain = g;
-    }
-    AU.rain.gain.setTargetAtTime(GAME.state === 'paused' ? 0 : W.rain * (player.vehicle ? 0.16 : 0.1), AU.ctx.currentTime, 0.3);
-  }
 }

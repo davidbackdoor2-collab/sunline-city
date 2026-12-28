@@ -46,12 +46,15 @@ function dismountPlayer() {
   setCharWeapon(m, curWeapon().id);
 }
 function ejectRider(v) {
-  const sp = Math.hypot(v.vx, v.vz), vx = v.vx, vz = v.vz;
+  // the crash has already bounced the bike, so use the speed from just before it; or the speed it was knocked to, if that is more
+  const was = Math.hypot(v.lvx || 0, v.lvz || 0) > Math.hypot(v.vx, v.vz), vx = was ? v.lvx : v.vx, vz = was ? v.lvz : v.vz, sp = Math.hypot(vx, vz);
+  v.y += 0.35; v.vy = 1.5 + sp * 0.07; v.av = (v.av || 0) + (Math.random() < 0.5 ? -1 : 1) * rand(2, 3 + sp * 0.12); // the bike hops and spins off on its own
   if (v.driver === 'player') {
-    exitVehicle(true); damagePlayer(Math.min(40, 8 + sp * 1.1), 'crash'); knockPlayer(vx * 0.7, 3.5, vz * 0.7);
+    exitVehicle(true); knockPlayer(...throwRider(player, v, vx, vz)); if (sp > 14) sfx.yell(player);
+    damagePlayer(Math.min(35, 6 + sp * 0.85), 'crash');
     if (!player.dead) notify('Thrown off the bike.');
   } else if (v.driver === 'ai' || v.driver === 'cop') {
-    const p = bailOut(v, true); if (p) knockDown(p, vx * 0.7, 3.5, vz * 0.7, 20, 'car');
+    const p = bailOut(v, true); if (p) { knockDown(p, ...throwRider(p, v, vx, vz), 20, 'car'); if (sp > 14 && Math.random() < 0.6) sfx.yell(p); }
   }
   v.fallen = true; v.thr = v.brk = 0; v.steerIn = 0;
 }

@@ -162,6 +162,7 @@ function stepVehicle(v, dt) {
   if (t.ski) { stepJetski(v, dt); return; }
   let fx = Math.sin(v.h), fz = Math.cos(v.h);
   let vf = v.vx * fx + v.vz * fz, vl = v.vx * -fz + v.vz * fx;
+  v.lvx = v.vx; v.lvz = v.vz;
   const g0 = heightAt(v.x, v.z);
   const grounded = v.y <= g0 + 0.08;
   const deep = g0 < -0.9 && v.y < WATER_Y - 0.2;
@@ -194,7 +195,7 @@ function stepVehicle(v, dt) {
   }
   if (v.av) { v.h += v.av * dt; v.av *= Math.exp(-(grounded ? 2.6 : 0.4) * dt); if (Math.abs(v.av) < 0.02) v.av = 0; }
   if (grounded) tyreSpray(v, vf);
-  if (t.bike && !v.driver) { if (v.fallen) { v.roll = lerp(v.roll, 1.4, Math.min(1, dt * 5)); vf *= Math.exp(-3 * dt); } else if (Math.abs(vf) < 1) v.roll = lerp(v.roll, 0.1, Math.min(1, dt * 3)); }
+  if (t.bike && !v.driver) { if (v.fallen) { v.roll = lerp(v.roll, 1.4, Math.min(1, dt * 5)); if (grounded) { const k = Math.max(0, 1 - 9 * dt / (Math.hypot(vf, vl) || 1)); vf *= k; vl *= k; if (Math.hypot(vf, vl) > 3) { v.scr = 0.12; if (Math.random() < dt * 30) FX.sparks(v.x, v.y + 0.12, v.z, 2); } } } else if (Math.abs(vf) < 1) v.roll = lerp(v.roll, 0.1, Math.min(1, dt * 3)); }
   fx = Math.sin(v.h); fz = Math.cos(v.h);
   v.vx = fx * vf - fz * vl; v.vz = fz * vf + fx * vl; v.vf = vf;
   v.x += v.vx * dt; v.z += v.vz * dt;
@@ -245,7 +246,7 @@ function collideStatic(v) {
       if (c.lamp) {
         const sp = Math.hypot(v.vx, v.vz);
         if (sp > 3.5 || (v.t.mass >= 1.8 && sp > 1.5)) {
-          breakLamp(c.lamp, v.vx, v.vz, sp); v.vx *= 0.86; v.vz *= 0.86; vehicleDamage(v, 10);
+          breakLamp(c.lamp, v.vx, v.vz, sp); if (t.bike && sp > 9 && v.driver) { ejectRider(v); v.vx *= 0.4; v.vz *= 0.4; return; } v.vx *= 0.86; v.vz *= 0.86; vehicleDamage(v, 10);
           if (v === player.vehicle) cam.shake = Math.min(1, cam.shake + 0.12);
           continue;
         }
@@ -263,6 +264,7 @@ function collideStatic(v) {
         const imp = -vn;
         if (imp > 2) crashSpin(v, px, pz, -1.2 * vn * nx * t.mass * 0.6, -1.2 * vn * nz * t.mass * 0.6);
         else if (k !== 0) v.h += clamp((fx * nz - fz * nx) * k * imp * 0.005, -0.1, 0.1);
+        if (v === player.vehicle && Math.hypot(v.vx, v.vz) > 4) v.scr = 0.15; // grinding along the wall
         if (imp > 5) {
           vehicleDamage(v, imp * imp * 0.55, 'wall');
           if (imp > 8) { crashDebris(v, px, v.y, pz, imp * 0.7); dentVehicle(v, px, pz, Math.min(0.5, (imp - 7) * 0.03)); crashJolt(v, imp * 0.6); }
@@ -467,7 +469,7 @@ function charPhysics(c, dt, mvx, mvz, isPlayer) {
   // a step taller than a curb is a wall: you need to vault or climb it
   if (ng - c.y > 0.55 && !(c.swim && ng < 0.3)) { c.x = ox; c.z = oz; c.vx *= 0.3; c.vz *= 0.3; ng = floorAt(c.x, c.z, c.y + 0.3); }
   const swim = ng < -0.9;
-  if (swim) { c.y = WATER_Y - 1.45; c.vy = 0; c.swim = true; if (isPlayer && player.para) endPara(); }
+  if (swim) { if (!c.swim) sfx.splash(c.x, c.z, 0.2 - c.vy * 0.1); c.y = WATER_Y - 1.45; c.vy = 0; c.swim = true; if (isPlayer && player.para) endPara(); }
   else {
     c.swim = false;
     if (c.y > ng + 0.05 || c.vy > 0) {
@@ -476,7 +478,7 @@ function charPhysics(c, dt, mvx, mvz, isPlayer) {
       if (c.y <= ng) {
         c.y = ng; if (isPlayer && player.para) endPara();
         if (c.vy < -12 && isPlayer) damagePlayer((-c.vy - 12) * 4, 'fall');
-        if (c.vy < -4) c.landT = Math.min(0.3, 0.12 + -c.vy * 0.012);
+        if (c.vy < -4) { c.landT = Math.min(0.3, 0.12 + -c.vy * 0.012); sfx.step(c.x, c.z, !SOFT[groundKind(c.x, c.z)] || ng > heightAt(c.x, c.z) + 0.5, 0.7); if (c.vy < -8) sfx.body(c.x, c.z, -c.vy / 22); }
         c.vy = 0;
       }
     } else c.y = ng;
@@ -576,7 +578,7 @@ function animChar(c, dt) {
   } else if (sp > 0.25) { // walking and running
     const run = smooth(2.6, 5.4, sp), sprint = smooth(6.2, 7.8, sp);
     const cadence = lerp(5.6 + sp * 0.9, 4.6 + sp * 1.05, run);
-    c.phase += dt * cadence; const p = c.phase, s = Math.sin(p), cs = Math.cos(p);
+    const before = c.phase; c.phase += dt * cadence; footfall(c, before, sp); const p = c.phase, s = Math.sin(p), cs = Math.cos(p);
     const stride = lerp(0.24 + sp * 0.07, 0.62 + sprint * 0.3, run);
     lx = s * stride; rx = -s * stride;
     const kSwing = lerp(0.55, 1.55 + sprint * 0.25, run), kBase = lerp(0.08, 0.2, run);

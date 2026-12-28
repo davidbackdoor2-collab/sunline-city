@@ -55,7 +55,7 @@ function enterVehicle(v) {
   if (v.t.fly && !GAME.flyHint) { GAME.flyHint = true; notify(TOUCH_UI ? 'This car flies. Hold FLY to lift off, then UP/DOWN and the pad. Land to drive again.' : 'This car flies. Hold <kbd>Space</kbd> to lift off, <kbd>W</kbd>/<kbd>S</kbd> fly, <kbd>Shift</kbd> descends. Land to drive again.', 8); }
   if (v.t.heli && !GAME.heliHint) { GAME.heliHint = true; notify(TOUCH_UI ? 'Hold UP to take off. The pad flies and turns; DOWN descends.' : 'Hold <kbd>Space</kbd> to take off. <kbd>W</kbd>/<kbd>S</kbd> fly, <kbd>A</kbd>/<kbd>D</kbd> turn, <kbd>Shift</kbd> descends.', 8); }
   cam.ly = angDiff(v.h, cam.yaw); cam.lp = 0; cam.idle = 0.6;
-  sfx.door(v.x, v.z);
+  sfx.door(v.x, v.z, v);
   hud.vehicle(v);
   radio.enterCar(v);
   missionEvent('enter', v);
@@ -91,8 +91,8 @@ function exitVehicle(force) {
   if (v.t.bike || v.t.ski) { dismountPlayer(); if (v.t.bike && sp > 3) v.fallen = true; }
   if ((v.t.heli || v.flying) && player.y - floorAt(player.x, player.z, player.y) > 10) startPara();
   cam.yaw = v.h + cam.ly; cam.pitch = 0.2;
-  if (sp > 10 && !force && !v.t.heli && !v.t.ski) { damagePlayer(Math.min(25, sp * 0.8), 'bail'); knockPlayer(v.vx * 0.6, 2, v.vz * 0.6); }
-  sfx.door(v.x, v.z);
+  if (sp > 10 && !force && !v.t.heli && !v.t.ski) { damagePlayer(Math.min(25, sp * 0.8), 'bail'); knockPlayer(v.vx * 0.9, 2.4, v.vz * 0.9); }
+  sfx.door(v.x, v.z, v);
   hud.vehicle(null);
   radio.exitCar();
   missionEvent('exit', v);
@@ -118,7 +118,7 @@ function driveInput(v, inp, dt) {
   if (v.alarm > 0) { v.alarm -= dt; if (Math.random() < dt * 4) sfx.horn(v.x, v.z); }
 }
 function updatePlayer(dt, inp) {
-  if (player.dead) return;
+  if (player.dead) { if (player.state === 'down' && !player.vehicle) { charPhysics(player, dt, 0, 0, true); animChar(player, dt); } return; } // knocked out: the body still falls
   if (player.vehicle) {
     const v = player.vehicle;
     driveInput(v, inp, dt);
@@ -267,12 +267,15 @@ function updateCamera(dt) {
     cam.yaw -= mdx * sens; cam.pitch = clamp(cam.pitch + mdy * sens, -0.65, 1.25);
     const aiming = player.aimT > 0 && !curWeapon().melee;
     tx = player.x; ty = player.y + (player.swim ? 0.6 : 1.6); tz = player.z;
+    if (player.rd) { ty = player.rd.p[0].y + 0.7; cam.soft = 0.8; } // follow the body through the air
+    if (cam.soft > 0) { cam.soft -= dt; ty = lerp(cam.ty, ty, Math.min(1, dt * 9)); }
     if (aiming) { tx += -Math.cos(cam.yaw) * 0.75; tz += Math.sin(cam.yaw) * 0.75; }
     if (scoped) { tx = player.x + Math.sin(cam.yaw) * 0.3; tz = player.z + Math.cos(cam.yaw) * 0.3; ty = player.y + 1.62; }
-    dist = scoped ? 0.05 : aiming ? 2.7 : 4.6 * cam.zoom; pitch = cam.pitch;
+    dist = scoped ? 0.05 : aiming ? 2.7 : (player.rd ? 5.8 : 4.6) * cam.zoom; pitch = cam.pitch;
     cam.fov = lerp(cam.fov, scoped ? 13 : aiming ? 50 : 62, Math.min(1, dt * (scoped ? 14 : 8)));
     lx = lz = 0;
   }
+  cam.ty = ty;
   const cp = Math.cos(pitch), dx = Math.sin(cam.yaw) * cp, dy = -Math.sin(pitch), dz = Math.cos(cam.yaw) * cp;
   const hit = rayStatic(tx, ty, tz, -dx, -dy, -dz, dist + 0.4);
   const want = Math.max(0.7, Math.min(dist, hit - 0.4));

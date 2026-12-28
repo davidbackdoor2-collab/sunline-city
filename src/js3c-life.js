@@ -214,9 +214,9 @@ function scareOne(p, x, z, src) {
   if (p.state === 'post') { if (p.gun) combat(p, null); return; }
   if (p.state === 'shoot' || p.state === 'rage' || p.state === 'mugger' || p.state === 'snatch' || p.state === 'hands' || p.state === 'busk' && src === 'npc') return;
   if (p.gun && src !== 'npc' && d2(p.x, p.z, player.x, player.z) < 35 * 35 && Math.random() < 0.6) { combat(p, null); callGang(p); return; }
-  if (p.state !== 'flee' && p.state !== 'cower' && Math.random() < 0.22) { p.state = 'cower'; p.handT = rand(2.5, 5); p.fromX = x; p.fromZ = z; p.mate = null; if (Math.random() < 0.3) sfx.scream(p.x, p.z); return; }
+  if (p.state !== 'flee' && p.state !== 'cower' && Math.random() < 0.22) { p.state = 'cower'; p.handT = rand(2.5, 5); p.fromX = x; p.fromZ = z; p.mate = null; if (Math.random() < 0.3) sfx.yell(p); return; }
   if (p.state === 'cower') return;
-  flee(p, x, z); if (Math.random() < 0.25) sfx.scream(p.x, p.z);
+  flee(p, x, z); if (Math.random() < 0.25) sfx.yell(p);
 }
 // fair game: thieves, muggers, getaway drivers and anyone already shooting at you
 function fairGame(p) {
@@ -265,7 +265,7 @@ function aimReactions(dt) {
     if (p.gun) { combat(p, null); callGang(p); continue; }
     if (p.arch === 'gang' && Math.random() < 0.4) { p.state = 'fight'; p.fleeT = 8; setPose(p, null); pedSay(p, pick(LINES.fight)); continue; }
     if (Math.random() < 0.72) { p.state = 'hands'; p.handT = rand(3, 5); p.aimed = 0; p.mate = null; setPose(p, 'hands'); pedSay(p, pick(LINES.hands), 2.2); }
-    else { flee(p, player.x, player.z); sfx.scream(p.x, p.z); }
+    else { flee(p, player.x, player.z); sfx.yell(p); }
   }
 }
 
@@ -446,7 +446,7 @@ const EVENTS = [
     th.gun = armed ? 'pistol' : null; th.carry = 'sbag'; th.event = true; th.hp = 75; setCharWeapon(th.m, armed ? 'pistol' : 'sbag');
     th.state = 'snatch'; th.fromX = v.x; th.fromZ = v.z;
     v.state = 'victim'; v.handT = 5; v.watchP = th; v.carry = null; v.mate = null; setPose(v, 'point');
-    pedSay(v, 'Stop! Thief!', 3.5); sfx.scream(v.x, v.z);
+    pedSay(v, 'Stop! Thief!', 3.5); sfx.yell(v);
     notify(armed ? '<b>Armed robber</b> on the run nearby. Take them down for a reward. Careful, they shoot.' : '<b>Stop, thief!</b> A bag snatcher is running. Knock them down for a reward.');
     return {
       fair: true, max: 50, blips: [th], get x() { return th.x; }, get z() { return th.z; },

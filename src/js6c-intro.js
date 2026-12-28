@@ -112,6 +112,7 @@ function stepIntro(dt) {
   boat.update(dt);
   FX.update(dt); updateWeather(dt); updateSpeech(dt);
   if (T > INTRO_STOPPED) introWalk(dt);
+  updateAudio(dt);
   if (T > INTRO_LEAVE && !INTRO.left) releaseIntroBus();
   // cuts: a quick dip to black between shots
   const dip = (T > 5.3 && T < 5.62) || (T > 10.3 && T < 10.62);

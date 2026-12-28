@@ -184,99 +184,6 @@ function drawMinimap(dt) {
   g.restore();
 }
 
-// ---------- audio ----------
-const AU = { ctx: null, muted: false };
-function audioInit() {
-  if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return; }
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    AU.ctx = ctx;
-    AU.master = ctx.createGain(); AU.master.gain.value = AU.muted ? 0 : 0.8; AU.master.connect(ctx.destination);
-    AU.sfx = ctx.createGain(); AU.sfx.gain.value = 0.9; AU.sfx.connect(AU.master);
-    AU.radio = ctx.createGain(); AU.radio.gain.value = 0; AU.radio.connect(AU.master);
-    const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = nb.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    AU.noise = nb;
-    // engine
-    const e1 = ctx.createOscillator(), e2 = ctx.createOscillator(), ef = ctx.createBiquadFilter(), eg = ctx.createGain();
-    e1.type = 'sawtooth'; e2.type = 'square'; ef.type = 'lowpass'; ef.frequency.value = 600; eg.gain.value = 0;
-    e1.connect(ef); e2.connect(ef); ef.connect(eg); eg.connect(AU.sfx); e1.start(); e2.start();
-    AU.eng = { e1, e2, ef, eg };
-    // siren
-    const so = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain(), sg2 = ctx.createGain(), sf = ctx.createBiquadFilter();
-    so.type = 'square'; so.frequency.value = 900; lfo.frequency.value = 0.45; lg.gain.value = 320;
-    lfo.connect(lg); lg.connect(so.frequency); sf.type = 'bandpass'; sf.frequency.value = 1100; sf.Q.value = 0.8;
-    so.connect(sf); sf.connect(sg2); sg2.gain.value = 0; sg2.connect(AU.sfx); so.start(); lfo.start();
-    AU.siren = sg2;
-  } catch (e) { AU.ctx = null; }
-}
-function setMuted(m) { AU.muted = m; if (AU.master) AU.master.gain.value = m ? 0 : 0.8; }
-function att(x, z) { const d = Math.hypot(x - camera.position.x, z - camera.position.z); return Math.pow(clamp(1 - d / 90, 0, 1), 1.6); }
-function burst(dur, freq, q, gain, type, dest, when) {
-  const ctx = AU.ctx; if (!ctx || gain < 0.002) return;
-  const t = (when || ctx.currentTime), s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-  s.buffer = AU.noise; f.type = type || 'lowpass'; f.frequency.value = freq; f.Q.value = q || 0.7;
-  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-  s.connect(f); f.connect(g); g.connect(dest || AU.sfx); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
-}
-function tone(freq, dur, type, gain, dest, when, slide) {
-  const ctx = AU.ctx; if (!ctx || gain < 0.002) return;
-  const t = (when || ctx.currentTime), o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-  o.connect(g); g.connect(dest || AU.sfx); o.start(t); o.stop(t + dur + 0.05);
-}
-const sfx = {
-  crash(x, z, a) { burst(0.35 + a * 0.4, 500 + a * 1500, 0.5, 0.5 * a * att(x, z)); tone(70, 0.25, 'sine', 0.3 * a * att(x, z), null, null, 40); },
-  shot(x, z, a, id) {
-    const g = att(x, z) * Math.min(1.2, a || 1);
-    if (id === 'shotgun') { burst(0.4, 900, 0.5, 0.7 * g); tone(70, 0.25, 'sine', 0.4 * g, null, null, 35); }
-    else if (id === 'smg') { burst(0.08, 3200, 0.6, 0.35 * g); tone(200, 0.05, 'square', 0.08 * g, null, null, 90); }
-    else if (id === 'rifle') { burst(0.16, 2000, 0.5, 0.6 * g); tone(120, 0.12, 'square', 0.14 * g, null, null, 50); }
-    else { burst(0.18, 2600, 0.5, 0.55 * g); tone(160, 0.1, 'square', 0.12 * g, null, null, 60); }
-  },
-  backfire(x, z) { const g = att(x, z); burst(0.09, 1500, 0.7, 0.5 * g); tone(105, 0.1, 'square', 0.13 * g, null, null, 48); burst(0.06, 900, 0.8, 0.3 * g, null, null, AU.ctx && AU.ctx.currentTime + 0.09); },
-  tick(x, z) { tone(1400, 0.04, 'square', 0.04 * (x == null ? 1 : att(x, z))); },
-  clang(x, z, a) { const g = att(x, z) * (a || 1); tone(620, 0.4, 'triangle', 0.22 * g); tone(935, 0.32, 'triangle', 0.14 * g); burst(0.12, 3200, 1.2, 0.18 * g, 'bandpass'); },
-  punch(x, z) { burst(0.09, 900, 1, 0.45 * att(x, z)); tone(110, 0.08, 'sine', 0.4 * att(x, z), null, null, 60); },
-  whoosh() { burst(0.12, 1800, 2, 0.1, 'bandpass'); },
-  thud(x, z) { tone(90, 0.18, 'sine', 0.45 * att(x, z), null, null, 45); burst(0.12, 400, 1, 0.3 * att(x, z)); },
-  door(x, z) { tone(220, 0.07, 'square', 0.08 * att(x, z), null, null, 120); burst(0.08, 700, 1, 0.2 * att(x, z)); },
-  boom(x, z) { const g = Math.max(0.25, att(x, z)); burst(1.6, 380, 0.4, 0.9 * g); tone(55, 0.9, 'sine', 0.6 * g, null, null, 30); },
-  horn(x, z, own) { const g = (own ? 0.16 : 0.1) * (own ? 1 : att(x, z)); tone(392, 0.35, 'square', g); tone(494, 0.35, 'square', g * 0.8); },
-  chime(k) { const base = [880, 660, 784, 523][k] || 880; [0, 0.09, 0.18].forEach((d, i) => tone(base * [1, 1.25, 1.5][i], 0.35, 'triangle', 0.14, null, AU.ctx && AU.ctx.currentTime + d)); },
-  beep(k) { tone(k === 1 ? 1320 : k === 2 ? 220 : 880, k === 2 ? 0.6 : 0.18, k === 2 ? 'sawtooth' : 'square', 0.1); },
-  scream(x, z) { const g = att(x, z) * 0.06; tone(rand(700, 1000), 0.5, 'triangle', g, null, null, rand(1200, 1500)); },
-  sirenStart() { },
-  glass(x, z) { const g = att(x, z); burst(0.5, 5200, 1.4, 0.32 * g, 'highpass'); for (let k = 0; k < 6; k++) tone(rand(2600, 5200), 0.12 + Math.random() * 0.2, 'triangle', 0.05 * g, null, AU.ctx && AU.ctx.currentTime + k * 0.035); },
-  crack(x, z) { const g = att(x, z); burst(0.35, 1400, 1.2, 0.5 * g, 'bandpass'); tone(140, 0.4, 'sawtooth', 0.12 * g, null, null, 60); },
-  thunder(a) { if (!AU.ctx) return; const t = AU.ctx.currentTime; burst(0.25, 2200, 0.6, 0.3 * a, 'lowpass'); burst(3.2, 220, 0.5, 0.75 * a, 'lowpass', null, t + 0.08); burst(2.4, 120, 0.4, 0.6 * a, 'lowpass', null, t + 0.6); },
-  rocket(x, z) { const g = Math.max(0.3, att(x, z)); burst(0.9, 1200, 0.7, 0.6 * g, 'bandpass'); tone(160, 0.5, 'sawtooth', 0.12 * g, null, null, 60); },
-  cannon(x, z) { const g = Math.max(0.3, att(x, z)); burst(1.2, 600, 0.5, 1.0 * g); tone(45, 0.7, 'sine', 0.7 * g, null, null, 28); burst(0.08, 4000, 0.6, 0.5 * g, 'highpass'); },
-  alarm() { if (!AU.ctx) return; for (let k = 0; k < 8; k++) tone(k % 2 ? 950 : 750, 0.24, 'square', 0.07, null, AU.ctx.currentTime + k * 0.25); }
-};
-function updateAudio(dt) {
-  if (!AU.ctx) return;
-  const t = AU.ctx.currentTime, v = player.vehicle;
-  if (v && v.t.heli && !v.wreck && GAME.state === 'play') {
-    const r = v.rotor || 0, f = 13 + r * 15;
-    AU.eng.e1.frequency.setTargetAtTime(f, t, 0.1); AU.eng.e2.frequency.setTargetAtTime(f * 0.5, t, 0.1);
-    AU.eng.ef.frequency.setTargetAtTime(200 + r * 300, t, 0.1); AU.eng.eg.gain.setTargetAtTime(0.12 * r, t, 0.2);
-  } else if (v && !v.wreck && GAME.state === 'play') {
-    const s = Math.abs(v.vf), gears = [0, 9, 18, 28, 40, 54, 90];
-    let gi = 0; while (gi < gears.length - 2 && s > gears[gi + 1]) gi++;
-    const frac = (s - gears[gi]) / (gears[gi + 1] - gears[gi]);
-    const f = (v.t.bike || v.t.ski ? 88 : v.t.body === 'sports' ? 70 : v.t.body === 'van' ? 42 : 55) + frac * 80 + gi * 6;
-    AU.eng.e1.frequency.setTargetAtTime(f, t, 0.05); AU.eng.e2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
-    AU.eng.ef.frequency.setTargetAtTime(300 + v.thr * 900 + frac * 400, t, 0.08);
-    AU.eng.eg.gain.setTargetAtTime(0.035 + v.thr * 0.05, t, 0.1);
-  } else AU.eng.eg.gain.setTargetAtTime(0, t, 0.1);
-  let sg = 0;
-  if (GAME.state === 'play') for (const o of vehicles) if (o.siren) { const d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z); sg = Math.max(sg, 0.05 * clamp(1 - d / 150, 0, 1)); }
-  AU.siren.gain.setTargetAtTime(sg, t, 0.2);
-  radio.tick();
-}
-
 // procedural radio: two original stations
 const radio = (() => {
   const ST = [
@@ -526,6 +433,7 @@ function frame(now) {
       if (GAME.state === 'play') stepGame(wheel.open ? dt * 0.25 : dt);
       pressed.clear();
     }
+    if (AU.ctx) glide(AU.world.gain, GAME.state === 'title' ? 0 : 1);
     sendPresence(dt); updateGhosts(dt);
     renderFrame();
   } catch (e) { console.error(e); GAME.err = (GAME.err || 0) + 1; }

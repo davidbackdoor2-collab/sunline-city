@@ -439,7 +439,7 @@ vec3 bumpBy(vec3 p, vec3 n, float h){ vec3 dx = dFdx(p), dy = dFdy(p), r1 = cros
     if (o.tall) g.scale.setScalar(o.tall);
     m.free = () => { if (m.freed) return; m.freed = true; skel.dispose(); pool.push(mat); };
     m.grip = (l, r) => { m.curlL.rotation.z = l; m.tipL.rotation.z = l * 1.2; m.curlR.rotation.z = -r; m.tipR.rotation.z = -r * 1.2; }; // close the fingers: 0 flat, 1.4 a fist
-    m.palm = [sx + 0.026 - hx, -0.352, 0.006]; g.userData.rig = true; m.grip(0.3, 0.3); return m;
+    m.palm = [sx + 0.026 - hx, -0.352, 0.006]; g.userData.rig = true; m.fem = !!fem; m.grip(0.3, 0.3); return m;
   }
   return { make, parts, geos };
 })();
